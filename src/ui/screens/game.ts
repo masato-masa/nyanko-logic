@@ -173,8 +173,9 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
         if (hh > 0) out += `<rect x="${x + 1}" y="${y + 1}" width="${t - 2}" height="${t - 2 + side}" rx="${t * 0.12}" fill="${SIDE[hh]}"/>`;
         out += `<rect x="${x + 1}" y="${y + 1}" width="${t - 2}" height="${t - 2}" rx="${t * 0.12}" fill="${TOP[hh]}" stroke="#00000010"/>`;
         if (hh > 0) out += `<text x="${x + t - 6}" y="${y + 13}" text-anchor="end" font-size="${Math.max(9, t * 0.2)}" font-weight="700" fill="#4f7a3e" opacity=".55">${hh}</text>`;
-        if (p === L.home) out += `<g transform="translate(${x} ${y}) scale(${s})">${homeArt()}</g>`;
       }
+    // 家は段差より手前に描く（手前の高い段に隠れないように）
+    out += `<g transform="translate(${cx(L.home)} ${cy(L.home)}) scale(${s})">${homeArt()}</g>`;
     svg.innerHTML = out;
     itemEls.clear();
     level.items.forEach((it, i) => {
