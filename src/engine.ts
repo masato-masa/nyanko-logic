@@ -1,4 +1,4 @@
-// ルール本体（画面・ソルバー・面づくりで共有する）。仕様は README.md と Vault の Projects/neko-tejun/spec.md。
+// ルール本体（画面・ソルバー・面づくりで共有する）。仕様は README.md と Vault の Projects/nyanko-logic/spec.md。
 //
 // - カードを横一列に並べて「実行」する。実行するたびに空腹度が 1 減る。
 // - 使ったカードはなくならない。1 回の実行に置けるのは手札の枚数まで。

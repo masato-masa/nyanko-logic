@@ -1,9 +1,9 @@
 import { ALL_LEVELS } from '../levels.ts';
 
-// 他のゲームと被らない接頭辞（tejun:）。クリアは面の番号（1〜100）に付く。
+// 他のゲームと被らない接頭辞（nyanlogi:）。クリアは面の番号（1〜100）に付く。
 // 途中のようす = これまでの実行の並び（"F.R.X2|F.F" のような文字列）と使ったヒントの数。面を作り直したら v を上げて捨てる。
-const KEY = 'tejun:v1';
-const KEY_SAVE = 'tejun:save:v1';
+const KEY = 'nyanlogi:v1';
+const KEY_SAVE = 'nyanlogi:save:v1';
 export const starsOf = (hints: number): 1 | 2 | 3 => (hints === 0 ? 3 : hints <= 2 ? 2 : 1);
 type Rec = { stars: 1 | 2 | 3; moves: number };
 export interface Saved {
@@ -107,9 +107,9 @@ export class Progress {
 
 export const settings = {
   sfx(): boolean {
-    return kv.get('tejun:sfx') !== '0';
+    return kv.get('nyanlogi:sfx') !== '0';
   },
   setSfx(v: boolean): void {
-    kv.set('tejun:sfx', v ? '1' : '0');
+    kv.set('nyanlogi:sfx', v ? '1' : '0');
   },
 };

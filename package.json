@@ -1,7 +1,7 @@
 {
-  "name": "neko-tejun",
+  "name": "nyanko-logic",
   "version": "0.1.0",
-  "description": "ねこのてじゅん — 命令カードを並べて、何回かに分けて実行し、猫をおうちへ帰すパズル（全 100 面）",
+  "description": "にゃんこロジック — 命令カードを並べて、何回かに分けて実行し、猫をおうちへ帰すパズル（全 100 面）",
   "type": "module",
   "private": true,
   "scripts": {

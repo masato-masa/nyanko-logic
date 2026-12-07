@@ -1,8 +1,8 @@
-# ねこのてじゅん（仮）
+# にゃんこロジック
 
 命令カードを横一列に並べて「じっこう」し、猫をおうちへ帰すパズル。1 面の中で何回かに分けて実行する。全 100 面。iOS 向け（ベータは Web）。
 
-- 仕様の正本: Obsidian Vault の `Projects/neko-tejun/spec.md`
+- 仕様の正本: Obsidian Vault の `Projects/nyanko-logic/spec.md`
 - 確認は必ず `?mute` を付けて開く
 
 ## ルール（実装 = `src/engine.ts`）
