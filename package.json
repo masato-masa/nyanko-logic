@@ -10,7 +10,8 @@
     "test": "node --experimental-strip-types scripts/audit.ts",
     "levels": "node --experimental-strip-types scripts/build-levels.ts",
     "icons": "node scripts/build-icons.mjs",
-    "deploy": "node scripts/deploy-pages.mjs"
+    "deploy": "node scripts/deploy-pages.mjs",
+    "art": "node scripts/slice-art.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
