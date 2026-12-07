@@ -1,0 +1,245 @@
+// 面の候補づくり。手順:
+// 1. 盤（岩・高さ）と猫の位置を置き、手札で「わざと解く並び」を実行回数ぶん決めて動かす。行き着いた所を家にする（解の骨格から逆算）。
+// 2. ソルバーで条件を確かめる: 最少の実行回数 = 空腹度（余裕なし）、手札のどの 1 枚を抜いても解けない、盤面の物はどれも要る、帯の手筋が要る。
+// 3. 岩と高さを山登りで動かし、「でたらめに並べて解ける確率」を下げる（＝工夫が要る）。最後に、外しても難しさが変わらない岩を外す。
+import { type Card, type Item, type LevelDef, compile, initialState, isLoop, run } from '../src/engine.ts';
+import { NO, type SolveOpts, programsOf, solve } from '../src/solver.ts';
+import { mulberry32 } from '../src/rng.ts';
+
+export type Need = 'pick' | 'fish' | 'jump' | 'loop';
+export interface Band {
+  name: string;
+  hands: Card[][];
+  runs: [number, number];
+  w: [number, number];
+  h: [number, number];
+  rock: [number, number];
+  /** 盤面に置くカードの候補（空なら置かない） */
+  pickups: Card[][];
+  /** 魚の数の候補 */
+  fish: number[];
+  heights: boolean;
+  /** 全部要る */
+  need: Need[];
+  /** 少なくともこの数だけ要る（mix 用） */
+  needAny?: { from: Need[]; n: number };
+}
+
+export interface Cand {
+  def: LevelDef;
+  score: number;
+  p: number;
+  routes: number;
+  states: number;
+  feats: string[];
+  needs: Need[];
+}
+
+const FEATS = ['loopMid', 'bump', 'holdBack', 'turnLoop'] as const;
+
+/** 条件を満たさなければ null。満たせば点数と手筋。 */
+export function evaluate(def: LevelDef, band: Band, full = true): Cand | null {
+  const L = compile(def);
+  const s0 = initialState(L);
+  if (s0.pos === L.home) return null;
+  const fishN = def.items.filter((i) => i.kind === 'fish').length;
+  const sol = solve(L, s0);
+  if (sol.root.min !== def.hunger + fishN) return null;
+  const score = -Math.log10(sol.root.p) - 0.6 * Math.log2(sol.root.routes);
+  const cand: Cand = { def, score, p: sol.root.p, routes: sol.root.routes, states: sol.states, feats: [], needs: [] };
+  if (!full) return cand;
+  const no = (opts: SolveOpts): boolean => solve(L, s0, opts).root.min === Infinity;
+  // 手札は 1 枚も無駄にしない
+  for (const c of new Set(def.hand)) {
+    const i = def.hand.indexOf(c);
+    const hand = def.hand.filter((_, j) => j !== i);
+    if (hand.length === 0) continue;
+    if (!no({ hand })) return null;
+  }
+  // 盤面の物はどれも要る
+  for (let i = 0; i < def.items.length; i++) {
+    const d2 = { ...def, items: def.items.filter((_, j) => j !== i) };
+    const L2 = compile(d2);
+    const fish2 = d2.items.filter((x) => x.kind === 'fish').length;
+    // 魚を抜いたら空腹度はそのまま（魚なしで届くかを見る）
+    if (solve(L2, initialState(L2)).root.min < Infinity && fish2 + def.hunger >= 0) return null;
+  }
+  const needs: Need[] = [];
+  if (def.items.some((i) => i.kind === 'card')) needs.push('pick');
+  if (fishN > 0) needs.push('fish');
+  if (def.hand.includes('J') || def.items.some((i) => i.card === 'J')) needs.push('jump');
+  if (def.hand.some(isLoop) || def.items.some((i) => i.card && isLoop(i.card))) needs.push('loop');
+  for (const n of band.need) if (!needs.includes(n)) return null;
+  if (band.needAny && needs.filter((n) => band.needAny!.from.includes(n)).length < band.needAny.n) return null;
+  cand.needs = needs;
+  for (const f of FEATS) if (no({ allow: NO[f] })) cand.feats.push(f);
+  return cand;
+}
+
+const pick = <T>(rng: () => number, xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)]!;
+const randInt = (rng: () => number, a: number, b: number): number => a + Math.floor(rng() * (b - a + 1));
+
+/** 骨格から 1 つ候補を作る（条件は見ない）。 */
+function skeleton(band: Band, rng: () => number): LevelDef | null {
+  const w = randInt(rng, band.w[0], band.w[1]);
+  const h = randInt(rng, band.h[0], band.h[1]);
+  const rockP = band.rock[0] + rng() * (band.rock[1] - band.rock[0]);
+  const grid: string[][] = [];
+  // 高さ: 帯が高さを使うなら、いくつかの台地を置く
+  const hgt = Array.from({ length: h }, () => Array<number>(w).fill(0));
+  if (band.heights) {
+    const blobs = randInt(rng, 2, 4);
+    for (let b = 0; b < blobs; b++) {
+      const r0 = randInt(rng, 0, h - 1);
+      const c0 = randInt(rng, 0, w - 1);
+      const rh = randInt(rng, 1, 3);
+      const cw = randInt(rng, 1, 3);
+      for (let r = r0; r < Math.min(h, r0 + rh); r++) for (let c = c0; c < Math.min(w, c0 + cw); c++) hgt[r]![c] = Math.min(2, hgt[r]![c]! + 1);
+    }
+  }
+  for (let r = 0; r < h; r++) grid.push(Array.from({ length: w }, (_, c) => (rng() < rockP ? '#' : String(hgt[r]![c]))));
+  const floors: number[] = [];
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) if (grid[r]![c] !== '#') floors.push(r * w + c);
+  if (floors.length < 6) return null;
+  const start = pick(rng, floors);
+  const hand = pick(rng, band.hands).slice();
+  const runs = randInt(rng, band.runs[0], band.runs[1]);
+  const pickupCards = band.pickups.length ? pick(rng, band.pickups) : [];
+  const fishN = pick(rng, band.fish);
+  const def: LevelDef = {
+    id: '',
+    tiles: grid.map((row) => row.join('')),
+    cat: [Math.floor(start / w), start % w, randInt(rng, 0, 3)],
+    home: [0, 0],
+    hand,
+    items: [],
+    hunger: runs - fishN,
+  };
+  if (def.hunger < 1) return null;
+  // わざと解く並びを決めながら動かす。拾う物は、その回に通るマスへ置く。
+  let L = compile(def);
+  let s = initialState(L);
+  s.hunger = 99;
+  const ends: number[] = [s.pos];
+  const pendingCards = pickupCards.slice();
+  let pendingFish = fishN;
+  for (let k = 0; k < runs; k++) {
+    const cur = [...hand, ...def.items.filter((it, i) => it.kind === 'card' && s.got & (1 << i)).map((it) => it.card!)];
+    const progs = programsOf(cur).filter((p) => p.length >= Math.min(2, cur.length));
+    const prog = pick(rng, progs);
+    const trace: import('../src/engine.ts').Step[] = [];
+    const n = run(L, s, prog, trace)!;
+    // 通ったマス（始点・物のあるマスを除く）に物を落とす。カードは後の回で使えるよう、最後の回以外で。
+    const cells = [...new Set(trace.filter((t) => t.kind === 'move' || t.kind === 'jump').map((t) => t.pos))].filter(
+      (p) => p !== ends[0] && L.itemAt[p]! < 0 && p !== n.pos,
+    );
+    const drops: Item[] = [];
+    if (pendingCards.length && k < runs - 1 && cells.length && rng() < 0.6 + k * 0.2) {
+      const p = pick(rng, cells);
+      drops.push({ r: Math.floor(p / w), c: p % w, kind: 'card', card: pendingCards.shift()! });
+    }
+    if (pendingFish > 0 && cells.length && rng() < 0.5 + k * 0.25) {
+      const rest = cells.filter((p) => !drops.some((d) => d.r * w + d.c === p));
+      if (rest.length) {
+        const p = pick(rng, rest);
+        drops.push({ r: Math.floor(p / w), c: p % w, kind: 'fish' });
+        pendingFish--;
+      }
+    }
+    if (drops.length) {
+      // 物を置いたら、この回をやり直して拾ったことにする
+      def.items.push(...drops);
+      L = compile(def);
+    }
+    s = run(L, s, prog)!;
+    ends.push(s.pos);
+  }
+  if (pendingCards.length || pendingFish) return null;
+  const home = s.pos;
+  if (ends.slice(0, -1).includes(home)) return null;
+  def.home = [Math.floor(home / w), home % w];
+  return def;
+}
+
+function mutate(def: LevelDef, band: Band, rng: () => number): LevelDef {
+  const h = def.tiles.length;
+  const w = def.tiles[0]!.length;
+  const g = def.tiles.map((r) => r.split(''));
+  const fixed = new Set([def.cat[0] * w + def.cat[1], def.home[0] * w + def.home[1], ...def.items.map((i) => i.r * w + i.c)]);
+  for (let t = 0; t < 20; t++) {
+    const p = randInt(rng, 0, w * h - 1);
+    if (fixed.has(p)) continue;
+    const r = Math.floor(p / w);
+    const c = p % w;
+    const ch = g[r]![c]!;
+    if (band.heights && ch !== '#' && rng() < 0.5) g[r]![c] = String((Number(ch) + (rng() < 0.5 ? 1 : 2)) % 3);
+    else g[r]![c] = ch === '#' ? (band.heights ? String(randInt(rng, 0, 2)) : '0') : '#';
+    break;
+  }
+  return { ...def, tiles: g.map((r) => r.join('')) };
+}
+
+/** 外しても難しさがほぼ変わらない岩・段差をならす（岩と段差は別解を潰す所にだけ残す）。2 周する。 */
+function tidy(c: Cand, band: Band): Cand {
+  let best = c;
+  const w = best.def.tiles[0]!.length;
+  for (let p = 0; p < best.def.tiles.length * w; p++) {
+    const r = Math.floor(p / w);
+    const col = p % w;
+    const ch0 = best.def.tiles[r]![col]!;
+    if (ch0 === '0') continue;
+    // 岩は床に、段差は 1 段ずつ低く（平らに近いほど読みやすい）
+    const tryCh = ch0 === '#' ? (band.heights ? ['0', '1', '2'] : ['0']) : Array.from({ length: Number(ch0) }, (_, k) => String(k));
+    for (const ch of tryCh) {
+      const tiles = best.def.tiles.map((row, i) => (i === r ? row.slice(0, col) + ch + row.slice(col + 1) : row));
+      const e = evaluate({ ...best.def, tiles }, band);
+      if (e && e.score >= best.score - 0.05) {
+        best = e;
+        break;
+      }
+    }
+  }
+  return best;
+}
+
+/** 外周の、全部岩の行・列を落とす */
+function trim(def: LevelDef): LevelDef {
+  let { tiles, cat, home, items } = def;
+  const rockRow = (i: number): boolean => /^#+$/.test(tiles[i]!);
+  const rockCol = (j: number): boolean => tiles.every((r) => r[j] === '#');
+  while (tiles.length > 2 && rockRow(0)) {
+    tiles = tiles.slice(1);
+    cat = [cat[0] - 1, cat[1], cat[2]];
+    home = [home[0] - 1, home[1]];
+    items = items.map((i) => ({ ...i, r: i.r - 1 }));
+  }
+  while (tiles.length > 2 && rockRow(tiles.length - 1)) tiles = tiles.slice(0, -1);
+  while (tiles[0]!.length > 2 && rockCol(0)) {
+    tiles = tiles.map((r) => r.slice(1));
+    cat = [cat[0], cat[1] - 1, cat[2]];
+    home = [home[0], home[1] - 1];
+    items = items.map((i) => ({ ...i, c: i.c - 1 }));
+  }
+  while (tiles[0]!.length > 2 && rockCol(tiles[0]!.length - 1)) tiles = tiles.map((r) => r.slice(0, -1));
+  return { ...def, tiles, cat, home, items };
+}
+
+export function makeCandidate(band: Band, seed: number, iters = 120): Cand | null {
+  const rng = mulberry32(seed);
+  let cur: Cand | null = null;
+  for (let tries = 0; tries < 400 && !cur; tries++) {
+    const d = skeleton(band, rng);
+    if (d) cur = evaluate(d, band);
+  }
+  if (!cur) return null;
+  for (let i = 0; i < iters; i++) {
+    const d = mutate(cur.def, band, rng);
+    const quick = evaluate(d, band, false);
+    if (!quick || quick.score < cur.score) continue;
+    const e = evaluate(d, band);
+    if (e) cur = e;
+  }
+  cur = tidy(tidy(cur, band), band);
+  const t = trim(cur.def);
+  return evaluate(t, band) ?? cur;
+}
