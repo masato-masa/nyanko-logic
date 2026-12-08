@@ -133,7 +133,7 @@ function skeleton(band: Band, total: number, rng: () => number): LevelDef | null
       const c0 = randInt(rng, 0, w - 1);
       const rh = randInt(rng, 1, 3);
       const cw = randInt(rng, 1, 3);
-      for (let r = r0; r < Math.min(h, r0 + rh); r++) for (let c = c0; c < Math.min(w, c0 + cw); c++) hgt[r]![c] = Math.min(2, hgt[r]![c]! + 1);
+      for (let r = r0; r < Math.min(h, r0 + rh); r++) for (let c = c0; c < Math.min(w, c0 + cw); c++) hgt[r]![c] = 1; // 段差は 1 段だけ（2026-12-08 ユーザー指定）
     }
   }
   for (let r = 0; r < h; r++) grid.push(Array.from({ length: w }, (_, c) => (rng() < rockP ? '#' : String(hgt[r]![c]))));
@@ -212,8 +212,8 @@ function mutate(def: LevelDef, band: Band, rng: () => number): LevelDef {
     const r = Math.floor(p / w);
     const c = p % w;
     const ch = g[r]![c]!;
-    if (band.heights && ch !== '#' && rng() < 0.5) g[r]![c] = String((Number(ch) + (rng() < 0.5 ? 1 : 2)) % 3);
-    else g[r]![c] = ch === '#' ? (band.heights ? String(randInt(rng, 0, 2)) : '0') : '#';
+    if (band.heights && ch !== '#' && rng() < 0.5) g[r]![c] = ch === '0' ? '1' : '0';
+    else g[r]![c] = ch === '#' ? (band.heights ? String(randInt(rng, 0, 1)) : '0') : '#';
     break;
   }
   return { ...def, tiles: g.map((r) => r.join('')) };
@@ -229,7 +229,7 @@ function tidy(c: Cand, band: Band): Cand {
     const ch0 = best.def.tiles[r]![col]!;
     if (ch0 === '0') continue;
     // 岩は床に、段差は 1 段ずつ低く（平らに近いほど読みやすい）
-    const tryCh = ch0 === '#' ? (band.heights ? ['0', '1', '2'] : ['0']) : Array.from({ length: Number(ch0) }, (_, k) => String(k));
+    const tryCh = ch0 === '#' ? (band.heights ? ['0', '1'] : ['0']) : Array.from({ length: Number(ch0) }, (_, k) => String(k));
     for (const ch of tryCh) {
       const tiles = best.def.tiles.map((row, i) => (i === r ? row.slice(0, col) + ch + row.slice(col + 1) : row));
       const e = evaluate({ ...best.def, tiles }, band);

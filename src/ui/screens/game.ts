@@ -11,8 +11,9 @@ const SVGNS = 'http://www.w3.org/2000/svg';
 const PAD = 10;
 /** 段差 1 段ぶんの持ち上げ（マスの大きさに対する割合） */
 const LIFT = 0.16;
-const TOP = ['#f4ead6', '#cfe3b4', '#9fcb8a'];
-const SIDE = ['#d9c7a6', '#a9c48e', '#77a865'];
+/** 床の色（0: 平地、1: 段差。段差は 1 段だけ） */
+const TOP = ['#f4ead6', '#cfe3b4'];
+const SIDE = ['#d9c7a6', '#a9c48e'];
 const reduced = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const encode = (runs: Card[][]): string => runs.map((p) => p.join('.')).join('|');
@@ -168,7 +169,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
         const side = hh * lift() + 2;
         if (hh > 0) out += `<rect x="${x + 1}" y="${y + 1}" width="${t - 2}" height="${t - 2 + side}" rx="${t * 0.12}" fill="${SIDE[hh]}"/>`;
         out += `<rect x="${x + 1}" y="${y + 1}" width="${t - 2}" height="${t - 2}" rx="${t * 0.12}" fill="${TOP[hh]}" stroke="#00000010"/>`;
-        if (hh > 0) out += `<text x="${x + t - 6}" y="${y + 13}" text-anchor="end" font-size="${Math.max(9, t * 0.2)}" font-weight="700" fill="#4f7a3e" opacity=".55">${hh}</text>`;
+        // 段差は 1 段だけなので、高さの数字は出さない（色と側面の厚みで分かる）
       }
     // 家は段差より手前に描く（手前の高い段に隠れないように）
     out += `<g transform="translate(${cx(L.home)} ${cy(L.home)}) scale(${s})">${homeArt()}</g>`;

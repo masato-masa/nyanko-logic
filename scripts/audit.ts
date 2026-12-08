@@ -101,6 +101,8 @@ const t0 = Date.now();
 levels.forEach((d, i) => {
   const errs: string[] = [];
   if (d.id !== String(i + 1)) errs.push('ID');
+  // 段差は 1 段だけ（床は 0 と 1、ほかは岩）。2026-12-08 ユーザー指定
+  if (d.tiles.some((row) => /[^01#]/.test(row))) errs.push('2 段以上の段差');
   const fish = d.items.filter((x) => x.kind === 'fish').length;
   const m = minRuns(d);
   if (m !== d.hunger + fish) errs.push(`最少 ${m} 回（想定 ${d.hunger + fish}）`);
