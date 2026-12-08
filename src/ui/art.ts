@@ -1,9 +1,10 @@
-// 盤の絵とカードの記号。絵（猫・家・魚・岩）は public/art/*.webp があればそれを使い、無ければ仮の SVG。
+// 盤の絵とカードの記号。絵（猫 4 方向・家・魚・岩）は public/art/*.webp（ChatGPT 製）があればそれを使い、無ければ仮の SVG。
 // 1 マス = 100×100 の箱に描く。呼ぶ側が <g transform> で置く。
 import type { Card } from '../engine.ts';
 
 const BASE = import.meta.env.BASE_URL;
-export const ART_FILES = ['cat', 'home', 'fish', 'rock'] as const;
+/** cat-0〜3 は猫の向き（0 上 1 右 2 下 3 左） */
+export const ART_FILES = ['cat-0', 'cat-1', 'cat-2', 'cat-3', 'home', 'fish', 'rock'] as const;
 type ArtName = (typeof ART_FILES)[number];
 const ready = new Set<ArtName>();
 /** 絵の読み込みを試す。読めたものだけ画像で描く。 */
@@ -23,8 +24,9 @@ export function loadArt(onDone: () => void): void {
 }
 const img = (n: ArtName, x = 0, y = 0, s = 100): string => `<image href="${BASE}art/${n}.webp" x="${x}" y="${y}" width="${s}" height="${s}" />`;
 
-export function catArt(): string {
-  if (ready.has('cat')) return img('cat', 4, 4, 92);
+export function catArt(dir = 2): string {
+  const n = `cat-${dir & 3}` as ArtName;
+  if (ready.has(n)) return img(n, 4, 4, 92);
   return `<g>
     <path d="M24 40 L30 14 L46 32 Z M76 40 L70 14 L54 32 Z" fill="#f2a65a" stroke="#7a4a32" stroke-width="3" stroke-linejoin="round"/>
     <ellipse cx="50" cy="54" rx="32" ry="28" fill="#f2a65a" stroke="#7a4a32" stroke-width="3"/>
@@ -92,7 +94,7 @@ export function cardItemArt(c: Card): string {
 /** ホームの絵 */
 export function heroHtml(): string {
   return `<svg viewBox="0 0 220 120" width="220" height="120" aria-hidden="true">
-    <g transform="translate(10 20) scale(.8)">${catArt()}</g>
+    <g transform="translate(4 12) scale(.95)">${catArt(1)}</g>
     <path d="M100 70 h40" stroke="#c9b8a8" stroke-width="5" stroke-dasharray="2 10" stroke-linecap="round"/>
     <g transform="translate(130 12) scale(.9)">${homeArt()}</g>
   </svg>`;

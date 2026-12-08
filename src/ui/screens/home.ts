@@ -1,4 +1,4 @@
-import { heroHtml } from '../art.ts';
+import { heroHtml, loadArt } from '../art.ts';
 import { iconGear } from '../icons.ts';
 import { openDevSheet, openSettingsSheet } from '../sheets.ts';
 import type { Deps } from '../types.ts';
@@ -24,6 +24,8 @@ export function renderHome(root: HTMLElement, deps: Deps): () => void {
       </div>`;
   };
   draw();
+  let alive = true;
+  loadArt(() => alive && draw());
   const onClick = (ev: Event): void => {
     const t = ev.target as HTMLElement;
     if (t.closest('.resume-btn')) deps.go({ screen: 'play', levelId: store.firstUncleared() });
@@ -32,5 +34,8 @@ export function renderHome(root: HTMLElement, deps: Deps): () => void {
     else if (t.closest('.dev-pill')) openDevSheet(store, draw);
   };
   root.addEventListener('click', onClick);
-  return () => root.removeEventListener('click', onClick);
+  return () => {
+    alive = false;
+    root.removeEventListener('click', onClick);
+  };
 }

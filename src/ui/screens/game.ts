@@ -1,7 +1,6 @@
 import { type Card, type Level, type State, type Step, CARD_NAME, compile, expandIdx, handOf, initialState, isClear, run } from '../../engine.ts';
 import { ALL_LEVELS, getLevel, nextLevelId } from '../../levels.ts';
-import { nextProgram } from '../../solver.ts';
-import { BAND_TEACH, FIRST_OF_BAND } from '../../texts.ts';
+import { type Node, nextProgram, solve } from '../../solver.ts';
 import { cardHtml, cardItemArt, catArt, fishArt, homeArt, loadArt, rockArt } from '../art.ts';
 import { iconBack, iconGear, iconHelp, iconHint, iconReset, iconUndo } from '../icons.ts';
 import { openHelpSheet, openSettingsSheet } from '../sheets.ts';
@@ -9,7 +8,7 @@ import { sfx } from '../sfx.ts';
 import type { Deps } from '../types.ts';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
-const PAD = 6;
+const PAD = 10;
 /** 段差 1 段ぶんの持ち上げ（マスの大きさに対する割合） */
 const LIFT = 0.16;
 const TOP = ['#f4ead6', '#cfe3b4', '#9fcb8a'];
@@ -89,30 +88,26 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
           </div>
         </div>
         <div class="status-bar">
-          <span class="stat"><span class="stat-label">おなか</span><span class="belly" aria-live="polite"></span></span>
-          <span class="stat"><span class="stat-label">じっこう</span><span class="stat-num runs-now">0</span></span>
+          <span class="stat"><span class="stat-label">体力</span><span class="belly" aria-live="polite"></span></span>
         </div>
       </header>
       <div class="board-wrap"><div class="stage"><svg class="board" xmlns="${SVGNS}" role="img" aria-label="盤"></svg></div></div>
-      <p class="msg" aria-live="polite"></p>
       <section class="deck">
-        <div class="row-label">ならべる</div>
-        <div class="prog" role="list" aria-label="ならべたカード"></div>
-        <div class="row-label">てふだ</div>
+        <div class="prog" role="list" aria-label="並べたカード"></div>
         <div class="hand" role="list" aria-label="手札"></div>
       </section>
       <footer class="footer tools">
-        <button class="tool undo-btn" type="button" aria-label="ひとつ前のじっこうに戻す">${iconUndo()}</button>
+        <button class="tool undo-btn" type="button" aria-label="一つ前の実行に戻す">${iconUndo()}</button>
         <button class="tool retry-btn" type="button" aria-label="最初から">${iconReset()}</button>
-        <button class="go-btn" type="button">じっこう</button>
+        <button class="go-btn" type="button">実行</button>
         <button class="tool hint-btn" type="button" aria-label="ヒント">${iconHint()}</button>
       </footer>
       <div class="overlay game-message" hidden>
         <div class="sheet message-card">
           <svg class="message-pic" viewBox="0 0 220 120" width="200" height="110" aria-hidden="true">
-            <g transform="translate(120 6) scale(1)">${homeArt()}</g><g transform="translate(40 30) scale(.8)">${catArt()}</g>
+            <g transform="translate(120 6) scale(1)">${homeArt()}</g><g transform="translate(40 30) scale(.8)">${catArt(2)}</g>
           </svg>
-          <p class="message-title">おうちについた！</p>
+          <p class="message-title">お家に着いた！</p>
           <p class="message-sub"></p>
           <div class="message-buttons">
             <button class="sheet-btn next-btn" type="button">次へ</button>
@@ -126,7 +121,6 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   const svg = q<SVGSVGElement>('.board');
   const stageEl = q<HTMLElement>('.stage');
   const wrap = q<HTMLElement>('.board-wrap');
-  const msg = q<HTMLElement>('.msg');
   const progEl = q<HTMLElement>('.prog');
   const handEl = q<HTMLElement>('.hand');
   const goBtn = q<HTMLButtonElement>('.go-btn');
@@ -137,16 +131,18 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   let t = 48;
   const lift = (): number => t * LIFT;
   const cx = (p: number): number => PAD + (p % L.w) * t;
-  const cy = (p: number): number => PAD + Math.floor(p / L.w) * t + 2 * lift() - Math.max(0, L.height[p]!) * lift();
+  /** 段差がある面だけ、いちばん高い段のぶん上を空ける */
+  const topH = Math.max(0, ...L.height);
+  const cy = (p: number): number => PAD + Math.floor(p / L.w) * t + topH * lift() - Math.max(0, L.height[p]!) * lift();
   let catG: SVGGElement;
   let catIn: SVGGElement;
   const itemEls = new Map<number, SVGGElement>();
   const layout = (): void => {
     const W = wrap.clientWidth - 8;
     const H = wrap.clientHeight - 8;
-    t = Math.max(24, Math.min(72, Math.floor(Math.min((W - PAD * 2) / L.w, (H - PAD * 2) / (L.h + 2 * LIFT)))));
+    t = Math.max(24, Math.min(72, Math.floor(Math.min((W - PAD * 2) / L.w, (H - PAD * 2) / (L.h + topH * LIFT)))));
     const w = L.w * t + PAD * 2;
-    const h = L.h * t + 2 * lift() + PAD * 2;
+    const h = L.h * t + topH * lift() + PAD * 2;
     svg.setAttribute('width', String(w));
     svg.setAttribute('height', String(h));
     svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
@@ -163,7 +159,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
         const hh = L.height[p]!;
         const x = cx(p);
         if (hh < 0) {
-          const y = PAD + r * t + 2 * lift();
+          const y = PAD + r * t + topH * lift();
           out += `<rect x="${x + 1}" y="${y + 1}" width="${t - 2}" height="${t - 2}" rx="${t * 0.12}" fill="#e7dccb"/>`;
           out += `<g transform="translate(${x} ${y}) scale(${s})">${rockArt()}</g>`;
           continue;
@@ -192,7 +188,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     catG.classList.add('cat');
     catIn = document.createElementNS(SVGNS, 'g');
     catIn.classList.add('cat-in');
-    catIn.innerHTML = `<g class="cat-dir"><path d="M50 2 L60 13 L40 13 Z" fill="#9179d1"/></g><g class="cat-body">${catArt()}</g>`;
+    catIn.innerHTML = `<g class="cat-body">${catArt(cur.dir)}</g>`;
     catG.appendChild(catIn);
     svg.appendChild(catG);
     placeCat(cur.pos, cur.dir, false);
@@ -201,8 +197,11 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     const s = t / 100;
     catG.style.transition = anim && !fast ? 'transform 0.2s ease' : 'none';
     catG.style.transform = `translate(${cx(pos)}px, ${cy(pos)}px) scale(${s})`;
-    const dirG = catIn.querySelector<SVGGElement>('.cat-dir')!;
-    dirG.setAttribute('transform', `rotate(${dir * 90} 50 50)`);
+    // 向きごとの絵に差し替える（同じ向きなら描き直さない）
+    if (catIn.dataset.dir !== String(dir)) {
+      catIn.dataset.dir = String(dir);
+      catIn.querySelector('.cat-body')!.innerHTML = catArt(dir);
+    }
   };
   const bounce = (cls: string): void => {
     catIn.classList.remove('bump', 'hop', 'turn');
@@ -234,23 +233,10 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     const belly = q<HTMLElement>('.belly');
     const n = cur.hunger;
     belly.innerHTML = n > 0 ? Array.from({ length: Math.min(n, 9) }, () => '<span class="belly-dot"></span>').join('') + `<span class="stat-num">${n}</span>` : '<span class="stat-num empty">0</span>';
-    q<HTMLElement>('.runs-now').textContent = String(hist.length);
     q<HTMLButtonElement>('.undo-btn').disabled = busy || hist.length === 0;
     q<HTMLButtonElement>('.retry-btn').disabled = busy || hist.length === 0;
     goBtn.disabled = busy || row.length === 0 || cur.hunger <= 0 || isClear(L, cur);
     q<HTMLButtonElement>('.hint-btn').disabled = busy || isClear(L, cur);
-  };
-  const teach = (): string => {
-    const band = FIRST_OF_BAND[level.id];
-    return band ? BAND_TEACH[band]! : '';
-  };
-  const setMsg = (s: string, note = false): void => {
-    msg.textContent = s;
-    msg.classList.toggle('note', note);
-  };
-  const idleMsg = (): void => {
-    if (cur.hunger <= 0 && !isClear(L, cur)) setMsg('おなかがぺこぺこ… ひとつ戻すか、最初からやり直そう', true);
-    else setMsg(hist.length === 0 ? teach() || `おなか ${cur.hunger} 回ぶんで、おうちにぴったり止まろう` : '');
   };
   const persist = (): void => deps.store.setProgress(level.id, { a: encode(hist.map((x) => x.prog)), h: hints });
 
@@ -268,7 +254,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     const ms = fast ? 60 : Math.max(110, Math.min(300, 3600 / Math.max(1, trace.length)));
     cur = { ...before, hunger: before.hunger - 1 };
     drawStatus();
-    setMsg('');
+    sfx.resetSteps();
     let i = 0;
     const tick = (): void => {
       if (i >= trace.length) return finish(before, p, after);
@@ -277,20 +263,20 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       placeCat(st.pos, st.dir, true);
       if (st.kind === 'bump') {
         bounce('bump');
-        sfx.cat();
+        sfx.bump();
       } else if (st.kind === 'jump') {
         bounce('hop');
-        sfx.warp();
+        sfx.jump();
       } else if (st.kind === 'turn') {
         bounce('turn');
-        sfx.back();
+        sfx.turn();
       } else sfx.step();
       if (st.pick >= 0) {
         const el = itemEls.get(st.pick);
         el?.classList.add('picked');
         later(() => el?.remove(), 300);
-        if (level.items[st.pick]!.kind === 'fish') sfx.cheese();
-        else sfx.sw();
+        if (level.items[st.pick]!.kind === 'fish') sfx.fish();
+        else sfx.pick();
       }
       cur = { ...cur, hunger: st.hunger };
       drawStatus();
@@ -314,14 +300,12 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       deps.store.record(level.id, hints, hist.length);
       sfx.clear();
       svg.classList.add('solved');
-      q<HTMLElement>('.message-sub').textContent = `${hist.length} 回のじっこうで とうちゃく`;
+      q<HTMLElement>('.message-sub').textContent = `${hist.length} 回の実行で到着`;
       later(() => (overlay.hidden = false), fast ? 100 : 700);
       return;
     }
     persist();
-    if (fresh.size) setMsg(`カードをひろった！ 次のじっこうから使える`, true);
-    else idleMsg();
-    if (cur.hunger <= 0) sfx.caught();
+    if (cur.hunger <= 0) sfx.empty();
   };
 
   const undo = (): void => {
@@ -345,29 +329,30 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     sfx.back();
     refresh();
   };
+  /** ヒント用。最初の状態から一度だけ解き、以後はその結果を使う */
+  let solved: Map<number, Node> | null = null;
   const hint = (): void => {
     if (busy || isClear(L, cur)) return;
+    solved ??= solve(L, initialState(L)).memo;
     let s = cur;
     // おなかが尽きた・行き詰まったなら、届く所まで戻ってから教える
-    while (!nextProgram(L, s) && hist.length) {
+    while (!nextProgram(L, s, solved) && hist.length) {
       const last = hist.pop()!;
       s = last.s;
     }
     cur = s;
-    const p = nextProgram(L, cur);
+    const p = nextProgram(L, cur, solved);
     if (!p) return;
     hints++;
     restoreRow(p);
     persist();
     sfx.hint();
     refresh();
-    setMsg('ヒント: この並びでじっこうしてみよう', true);
   };
   const refresh = (): void => {
     drawBoard();
     drawDeck();
     drawStatus();
-    idleMsg();
   };
 
   // ---- 入力 ----
@@ -415,7 +400,6 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   layout();
   drawDeck();
   drawStatus();
-  idleMsg();
   return () => {
     disposed = true;
     for (const id of timers) window.clearTimeout(id);

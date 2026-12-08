@@ -1,7 +1,7 @@
 // 遊びかた・設定・開発者メニュー。素の DOM で、開くときに作って body に足し、閉じるときに外す。
 import { CARD_NAME, type Card } from '../engine.ts';
 import { cardHtml } from './art.ts';
-import { isOn, setOn } from './sfx.ts';
+import { isBgmOn, isOn, setBgmOn, setOn } from './sfx.ts';
 import type { Progress } from './storage.ts';
 
 function openSheet(body: string, wire?: (root: HTMLElement, close: () => void) => void): void {
@@ -25,22 +25,24 @@ function openSheet(body: string, wire?: (root: HTMLElement, close: () => void) =
 }
 
 export function openHelpSheet(): void {
-  const row = (c: Card, how: string): string => `<li class="help-row"><span class="help-pic">${cardHtml(c)}</span><span><b>${CARD_NAME[c]}</b>　${how}</span></li>`;
+  const row = (c: Card, how: string): string => `<li class="help-row"><span class="help-pic">${cardHtml(c)}</span><span><b>${CARD_NAME[c].replace(/×\d/, '')}</b>　${how}</span></li>`;
   openSheet(
     `<h2 class="sheet-title">遊び方</h2>
-     <ul class="help-list">
-       <li>手札のカードをタップして横に並べ、「じっこう」。猫が左から順に動きます。</li>
-       <li>カードはなくなりません。止まった所から、何回かに分けて進みます。</li>
-       <li>じっこうするたびに、おなかが 1 へります。おなかがあるうちに、おうちにぴったり止まればクリア。</li>
+     <div class="help-list help-body">
+     <ul class="help-steps">
+       <li>手札のカードを押して横に並べ、「実行」を押すと、猫が左から順に動きます。</li>
+       <li>使ったカードは無くなりません。止まった場所から、何回かに分けて進みます。</li>
+       <li>実行する度に体力が 1 減ります。体力が残っている内に、お家にぴったり止まればクリアです。</li>
      </ul>
-     <ul class="help-list help-cards">
-       ${row('F', '前に 1 マス。岩・盤の外・上りの段差には進めず、その場にとどまる。')}
+     <ul class="help-cards">
+       ${row('F', '向いている方へ 1 マス進む。岩・盤の外・上りの段差には進めず、その場に留まる。')}
        ${row('R', 'その場で右を向く。')}
        ${row('L', 'その場で左を向く。')}
-       ${row('X2', 'それより前のカードを、ぜんぶでもう 1 回（×3 なら 3 回ぶん）。')}
-       ${row('J', '前に 1 マス。1 段上の段差にも上れる。')}
+       ${row('X2', 'それより前に並べたカード全部を、合わせて 2 回繰り返す（×3 なら 3 回）。')}
+       ${row('J', '前へ 1 マス進む。1 段上の段差にも上れる。')}
      </ul>
-     <p class="help-extra">盤のカードは通ると拾えて、次のじっこうから使えます。魚を通るとおなかが 1 回復。</p>
+     <p class="help-extra">盤の上のカードは、通ると拾えて次の実行から使えます。魚の上を通ると体力が 1 回復します。</p>
+     </div>
      <button class="sheet-btn sheet-close" type="button">閉じる</button>`,
   );
 }
@@ -50,15 +52,25 @@ export function openSettingsSheet(): void {
     `<h2 class="sheet-title">設定</h2>
      <div class="sheet-row static">
        <span>効果音</span>
-       <button class="switch mute-toggle" type="button" role="switch" aria-checked="${isOn()}" aria-label="効果音の入切"></button>
+       <button class="switch sfx-toggle" type="button" role="switch" aria-checked="${isOn()}" aria-label="効果音の入切"></button>
+     </div>
+     <div class="sheet-row static">
+       <span>BGM</span>
+       <button class="switch bgm-toggle" type="button" role="switch" aria-checked="${isBgmOn()}" aria-label="BGM の入切"></button>
      </div>
      <button class="sheet-btn sheet-close" type="button">閉じる</button>`,
     (root) => {
-      const t = root.querySelector<HTMLButtonElement>('.mute-toggle')!;
+      const t = root.querySelector<HTMLButtonElement>('.sfx-toggle')!;
       t.addEventListener('click', () => {
         const next = !isOn();
         setOn(next);
         t.setAttribute('aria-checked', String(next));
+      });
+      const b = root.querySelector<HTMLButtonElement>('.bgm-toggle')!;
+      b.addEventListener('click', () => {
+        const next = !isBgmOn();
+        setBgmOn(next);
+        b.setAttribute('aria-checked', String(next));
       });
     },
   );

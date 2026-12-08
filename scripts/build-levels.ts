@@ -1,60 +1,22 @@
 // 100 面を作る。帯（要素の段階）ごとに候補をたくさん作り、帯の中で易しい順に並べて選ぶ。
 //   node --experimental-strip-types scripts/build-levels.ts [候補数の倍率]
-// 帯の候補は worker で並列に作る。結果は build/pool-*.json（再利用）と src/levels.json。
+// 帯・枚数ごとの候補は worker で並列に作る。結果は build/pool-*.json（再利用）と src/levels.json。
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
-import type { Card, LevelDef } from '../src/engine.ts';
+import type { LevelDef } from '../src/engine.ts';
+import { BANDS } from './bands.ts';
 import { type Band, type Cand, evaluate, makeCandidate } from './gen-core.ts';
 
-const F: Card = 'F', R: Card = 'R', L: Card = 'L', J: Card = 'J', X2: Card = 'X2', X3: Card = 'X3';
+/** 山登りの回数。札が多いほど 1 回が重いので減らす */
+const itersFor = (total: number): number => (total <= 5 ? 1500 : total === 6 ? 700 : total === 7 ? 350 : 180);
 
-export const BANDS: (Band & { count: number; fixed?: LevelDef[]; lo: number; hi: number })[] = [
-  {
-    name: 'basic', count: 10, lo: 0.1, hi: 0.85,
-    hands: [[F, F, R], [F, R], [F, L], [F, F, L], [F, R, L], [F, F, R, L], [F, R, R]],
-    runs: [2, 4], w: [3, 5], h: [4, 6], rock: [0.05, 0.25], pickups: [], fish: [0], heights: false, need: [],
-    fixed: [{ id: '', tiles: ['000', '000', '000', '000', '000'], cat: [4, 1, 0], home: [0, 1], hand: [F, F], items: [], hunger: 2 }],
-  },
-  {
-    name: 'loop', count: 15, lo: 0.2, hi: 0.95,
-    hands: [[F, X2], [F, F, X2], [F, R, X2], [F, L, X2], [F, X3], [F, R, X3], [F, F, R, X2], [F, R, L, X2], [F, L, X3]],
-    runs: [2, 4], w: [4, 6], h: [5, 7], rock: [0.1, 0.3], pickups: [], fish: [0], heights: false, need: ['loop'],
-    // ユーザーの例: 前進 2 枚とループで 4 マス、次に前進 2 枚で 6 マス目
-    fixed: [{ id: '', tiles: ['000', '000', '000', '000', '000', '000', '000'], cat: [6, 1, 0], home: [0, 1], hand: [F, F, X2], items: [], hunger: 2 }],
-  },
-  {
-    name: 'pick', count: 15, lo: 0.2, hi: 0.95,
-    hands: [[F, R], [F, L], [F, X2], [F, F], [F, R, X2], [F, L, X2], [F, R, L]],
-    runs: [3, 4], w: [4, 6], h: [5, 7], rock: [0.1, 0.3],
-    pickups: [[X2], [R], [L], [F], [X3], [X2, R], [F, X2], [L, X2]], fish: [0], heights: false, need: ['pick'],
-  },
-  {
-    name: 'fish', count: 15, lo: 0.2, hi: 0.95,
-    hands: [[F, R], [F, L, X2], [F, R, X2], [F, F, R], [F, X3], [F, R, L], [F, L]],
-    runs: [3, 5], w: [4, 6], h: [5, 7], rock: [0.1, 0.3], pickups: [[], [], [X2], [R]], fish: [1, 1, 2], heights: false, need: ['fish'],
-  },
-  {
-    name: 'jump', count: 15, lo: 0.2, hi: 0.95,
-    hands: [[F, J], [F, J, R], [J, X2], [F, J, L], [J, R, X2], [F, J, R, L], [J, J, R], [F, J, X2], [J, L, X2]],
-    runs: [2, 4], w: [4, 6], h: [5, 7], rock: [0.05, 0.2], pickups: [], fish: [0], heights: true, need: ['jump'],
-  },
-  {
-    name: 'mix', count: 30, lo: 0.35, hi: 1,
-    hands: [[F, R], [F, L, X2], [J, R, X2], [F, J, L], [F, R, X3], [F, J], [F, X2], [J, L], [F, F, R], [F, J, R]],
-    runs: [3, 5], w: [4, 6], h: [5, 7], rock: [0.05, 0.25],
-    pickups: [[], [X2], [J], [R], [L], [X3], [J, X2], [R, X2]], fish: [0, 0, 0, 1], heights: true, need: [],
-    needAny: { from: ['pick', 'fish', 'jump', 'loop'], n: 2 },
-  },
-];
-
-const ITERS = 1500;
 
 if (!isMainThread) {
-  const { band, seeds } = workerData as { band: Band; seeds: number[] };
+  const { band, total, seeds } = workerData as { band: Band; total: number; seeds: number[] };
   const out: Cand[] = [];
   for (const s of seeds) {
-    const c = makeCandidate(band, s, ITERS);
+    const c = makeCandidate(band, total, s, itersFor(total));
     if (c) out.push(c);
   }
   parentPort!.postMessage(out);
@@ -64,7 +26,7 @@ if (!isMainThread) {
   const t0 = Date.now();
   const cores = Math.max(1, availableParallelism() - 1);
   const pools = new Map<string, Cand[]>();
-  const jobs: { band: (typeof BANDS)[number]; seeds: number[] }[] = [];
+  const jobs: { band: (typeof BANDS)[number]; total: number; seeds: number[] }[] = [];
   for (const [bi, band] of BANDS.entries()) {
     const file = `build/pool-${band.name}.json`;
     if (existsSync(file) && !process.argv.includes('--fresh')) {
@@ -72,9 +34,12 @@ if (!isMainThread) {
       continue;
     }
     pools.set(band.name, []);
-    const n = band.count * mult;
-    const per = Math.ceil(n / cores);
-    for (let i = 0; i < n; i += per) jobs.push({ band, seeds: Array.from({ length: Math.min(per, n - i) }, (_, k) => (bi + 1) * 100000 + i + k) });
+    // 合計枚数ごとに候補を作る。1 つの仕事は 2 個ずつ（重い札の多い面が後ろに偏らないよう細かく切る）
+    for (const [tot, q] of Object.entries(band.quota)) {
+      const total = Number(tot);
+      const n = Math.max(6, q * mult);
+      for (let i = 0; i < n; i += 2) jobs.push({ band, total, seeds: Array.from({ length: Math.min(2, n - i) }, (_, k) => (bi + 1) * 1000000 + total * 10000 + i + k) });
+    }
   }
   // 1 帯を細かく切って、コアの数だけ同時に流す
   let next = 0;
@@ -85,7 +50,7 @@ if (!isMainThread) {
       while (running < cores && next < jobs.length) {
         const job = jobs[next++]!;
         running++;
-        const w = new Worker(new URL(import.meta.url), { workerData: { band: job.band, seeds: job.seeds } });
+        const w = new Worker(new URL(import.meta.url), { workerData: { band: job.band, total: job.total, seeds: job.seeds } });
         w.on('message', (cands: Cand[]) => pools.get(job.band.name)!.push(...cands));
         w.on('error', (e) => console.error(e));
         w.on('exit', () => {
@@ -117,26 +82,31 @@ if (!isMainThread) {
       if (!e) throw new Error(`手で作った面が条件を満たさない: ${band.name}`);
       return e;
     });
-    const want = band.count - fixed.length;
-    if (pool.length < want) throw new Error(`${band.name}: 候補が足りない ${pool.length}/${want}`);
+    // 合計枚数ごとに、点の分位から等間隔に選ぶ。手で作った面のぶんは、その枚数の枠から引く。
+    const cardsOf = (d: LevelDef): number => d.hand.length + d.items.filter((i) => i.kind === 'card').length;
     const picked: Cand[] = [];
-    const used = new Set<number>();
-    for (let i = 0; i < want; i++) {
-      const q = band.lo + ((band.hi - band.lo) * i) / Math.max(1, want - 1);
-      let j = Math.min(pool.length - 1, Math.round(q * (pool.length - 1)));
-      // 直前と同じ手札が 3 つ続かないように、近くでずらす
-      const sameHand = (c: Cand): boolean => picked.length >= 2 && picked.slice(-2).every((p) => p.def.hand.join() === c.def.hand.join());
-      let k = 0;
-      while ((used.has(j) || sameHand(pool[j]!)) && k < pool.length) {
-        k++;
-        j = (j + (k % 2 ? k : -k) + pool.length) % pool.length;
+    for (const [tot, q0] of Object.entries(band.quota)) {
+      const total = Number(tot);
+      const want = q0 - fixed.filter((f) => cardsOf(f.def) === total).length;
+      if (want <= 0) continue;
+      const group = pool.filter((c) => cardsOf(c.def) === total);
+      if (group.length < want) throw new Error(`${band.name} ${total} 枚: 候補が足りない ${group.length}/${want}`);
+      const used = new Set<number>();
+      for (let i = 0; i < want; i++) {
+        const q = band.lo + ((band.hi - band.lo) * i) / Math.max(1, want - 1);
+        let j = Math.min(group.length - 1, Math.round(q * (group.length - 1)));
+        let k = 0;
+        while (used.has(j) && k < group.length * 2) {
+          k++;
+          j = (j + (k % 2 ? k : -k) + group.length * 4) % group.length;
+        }
+        used.add(j);
+        picked.push(group[j]!);
       }
-      used.add(j);
-      picked.push(pool[j]!);
     }
     picked.sort((a, b) => a.score - b.score);
     for (const c of [...fixed, ...picked]) levels.push({ ...c.def, band: band.name, score: Number(c.score.toFixed(2)), feats: c.feats, needs: c.needs });
-    console.log(`${band.name}: 候補 ${pool.length} → ${band.count} 面、点 ${picked[0]!.score.toFixed(1)}〜${picked.at(-1)!.score.toFixed(1)}`);
+    console.log(`${band.name}: 候補 ${pool.length} → ${band.count} 面、点 ${picked[0]!.score.toFixed(1)}〜${picked.at(-1)!.score.toFixed(1)}、枚数 ${[...fixed, ...picked].map((c) => cardsOf(c.def)).join(',')}`);
   }
   levels.forEach((l, i) => (l.id = String(i + 1)));
   writeFileSync('src/levels.json', JSON.stringify(levels, null, 0).replace(/\},\{"id"/g, '},\n{"id"') + '\n');

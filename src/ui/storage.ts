@@ -1,9 +1,9 @@
 import { ALL_LEVELS } from '../levels.ts';
 
 // 他のゲームと被らない接頭辞（nyanlogi:）。クリアは面の番号（1〜100）に付く。
-// 途中のようす = これまでの実行の並び（"F.R.X2|F.F" のような文字列）と使ったヒントの数。面を作り直したら v を上げて捨てる。
-const KEY = 'nyanlogi:v1';
-const KEY_SAVE = 'nyanlogi:save:v1';
+// 途中のようす = これまでの実行の並び（"F.R.X2|F.F" のような文字列）と使ったヒントの数。面を作り直したら v を上げて捨てる（v2: 2026-12-08 手札を増やして 100 面を作り直した）。
+const KEY = 'nyanlogi:v2';
+const KEY_SAVE = 'nyanlogi:save:v2';
 export const starsOf = (hints: number): 1 | 2 | 3 => (hints === 0 ? 3 : hints <= 2 ? 2 : 1);
 type Rec = { stars: 1 | 2 | 3; moves: number };
 export interface Saved {
@@ -111,5 +111,11 @@ export const settings = {
   },
   setSfx(v: boolean): void {
     kv.set('nyanlogi:sfx', v ? '1' : '0');
+  },
+  bgm(): boolean {
+    return kv.get('nyanlogi:bgm') !== '0';
+  },
+  setBgm(v: boolean): void {
+    kv.set('nyanlogi:bgm', v ? '1' : '0');
   },
 };

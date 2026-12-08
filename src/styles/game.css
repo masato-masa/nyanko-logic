@@ -24,9 +24,9 @@
 .stage {
   flex: none;
   position: relative;
-  border-radius: 14px;
-  background: #efe3d0;
-  box-shadow: 0 2px 10px rgb(75 68 112 / 0.18);
+  border-radius: 16px;
+  background: var(--surface, #fff);
+  box-shadow: var(--shadow-xs, 0 2px 10px rgb(75 68 112 / 0.12));
 }
 .board {
   position: absolute;
@@ -63,26 +63,6 @@
   opacity: 0;
 }
 
-.msg {
-  flex: none;
-  width: 100%;
-  height: 36px;
-  margin: 0;
-  padding: 0 6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  font-size: 13px;
-  line-height: 1.25;
-  text-wrap: balance;
-  color: var(--title);
-}
-.msg.note {
-  color: #a8651a;
-  font-weight: 700;
-}
-
 /* 並べる列と手札 */
 .deck {
   flex: none;
@@ -90,13 +70,7 @@
   max-width: 560px;
   margin: 0 auto;
   display: grid;
-  gap: 4px;
-}
-.row-label {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--muted);
-  padding-left: 4px;
+  gap: 8px;
 }
 .prog,
 .hand {
@@ -245,10 +219,6 @@
   .hand {
     --card: min(48px, calc((100vw - 40px) / var(--n) - 6px));
   }
-  .msg {
-    height: 30px;
-    font-size: 12px;
-  }
 }
 
 /* クリア */
@@ -271,16 +241,20 @@
   gap: 8px;
 }
 
-/* 遊び方 */
-.help-list {
-  padding-left: 1.2em;
-  margin: 4px 0 10px;
-  color: var(--title);
-  font-size: 13.5px;
-  line-height: 1.55;
+/* 遊び方（本文は 1 つの箱でまとめてスクロールする） */
+.help-body {
+  padding-left: 0;
+  display: block;
+}
+.help-steps {
+  margin: 0 0 10px;
+  padding-left: 1.15em;
+  display: grid;
+  gap: 6px;
 }
 .help-cards {
   list-style: none;
+  margin: 0;
   padding-left: 0;
 }
 .help-row {

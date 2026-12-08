@@ -6,14 +6,29 @@ type C = string;
 interface Def { id: string; tiles: string[]; cat: number[]; home: number[]; hand: C[]; items: { r: number; c: number; kind: string; card?: C }[]; hunger: number }
 const levels = JSON.parse(readFileSync(new URL('../src/levels.json', import.meta.url), 'utf8')) as Def[];
 
+const permCache = new Map<string, C[][]>();
+/** 手札から作れる並び（長さ 1〜手札の枚数、同じ並びは 1 つ）。札の種類ごとの残り枚数をたどって作る */
 function perms(hand: C[]): C[][] {
-  const res = new Set<string>();
-  const go = (rest: C[], cur: C[]): void => {
-    if (cur.length) res.add(cur.join(' '));
-    rest.forEach((c, i) => go([...rest.slice(0, i), ...rest.slice(i + 1)], [...cur, c]));
+  const k = [...hand].sort().join(' ');
+  const hit = permCache.get(k);
+  if (hit) return hit;
+  const count = new Map<C, number>();
+  for (const c of hand) count.set(c, (count.get(c) ?? 0) + 1);
+  const out: C[][] = [];
+  const go = (cur: C[]): void => {
+    if (cur.length) out.push(cur.slice());
+    for (const [c, n] of count) {
+      if (!n) continue;
+      count.set(c, n - 1);
+      cur.push(c);
+      go(cur);
+      cur.pop();
+      count.set(c, n);
+    }
   };
-  go(hand, []);
-  return [...res].map((s) => s.split(' '));
+  go([]);
+  permCache.set(k, out);
+  return out;
 }
 
 function minRuns(d: Def): number {

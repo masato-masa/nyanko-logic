@@ -9,13 +9,19 @@ import { mulberry32 } from '../src/rng.ts';
 export type Need = 'pick' | 'fish' | 'jump' | 'loop';
 export interface Band {
   name: string;
-  hands: Card[][];
+  /** 使うカードの合計枚数（最初の手札 + 盤のカード）→ 面の数 */
+  quota: Record<number, number>;
+  /** 最初の手札に必ず入れる組（どれか 1 つ） */
+  req: Card[][];
+  /** 残りを埋める札（同じ札を並べた数が重み） */
+  pool: Card[];
+  /** 盤に置くカードの枚数 [最少, 最多] と、その候補 */
+  pickN: [number, number];
+  pickPool: Card[];
   runs: [number, number];
   w: [number, number];
   h: [number, number];
   rock: [number, number];
-  /** 盤面に置くカードの候補（空なら置かない） */
-  pickups: Card[][];
   /** 魚の数の候補 */
   fish: number[];
   heights: boolean;
@@ -23,6 +29,31 @@ export interface Band {
   need: Need[];
   /** 少なくともこの数だけ要る（mix 用） */
   needAny?: { from: Need[]; n: number };
+}
+
+/** 合計 total 枚になる手札と盤のカードを作る。くりかえしは 2 枚まで（7 枚以上は 1 枚）、×3 は 1 枚まで、曲がりは 3 枚まで。 */
+export function dealCards(band: Band, total: number, rng: () => number): { hand: Card[]; pickups: Card[] } | null {
+  const np = randInt(rng, band.pickN[0], Math.min(band.pickN[1], total - 2));
+  if (np < band.pickN[0]) return null;
+  const hand = pick(rng, band.req).slice();
+  const pickups: Card[] = [];
+  const all = (): Card[] => [...hand, ...pickups];
+  const ok = (c: Card): boolean => {
+    const xs = [...all(), c];
+    const loops = xs.filter(isLoop).length;
+    // 7 枚以上でくりかえし 2 枚は並びの数が 10 倍近くに増えて探索が重いので 1 枚まで
+    return loops <= (total >= 7 ? 1 : 2) && xs.filter((x) => x === 'X3').length <= 1 && xs.filter((x) => x === 'R' || x === 'L').length <= 3;
+  };
+  for (let t = 0; t < 200 && hand.length < total - np; t++) {
+    const c = pick(rng, band.pool);
+    if (ok(c)) hand.push(c);
+  }
+  for (let t = 0; t < 200 && pickups.length < np; t++) {
+    const c = pick(rng, band.pickPool);
+    if (ok(c)) pickups.push(c);
+  }
+  if (hand.length + pickups.length !== total) return null;
+  return { hand: hand.sort(), pickups };
 }
 
 export interface Cand {
@@ -36,6 +67,8 @@ export interface Cand {
 }
 
 const FEATS = ['loopMid', 'bump', 'holdBack', 'turnLoop'] as const;
+const pick = <T>(rng: () => number, xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)]!;
+const randInt = (rng: () => number, a: number, b: number): number => a + Math.floor(rng() * (b - a + 1));
 
 /** 条件を満たさなければ null。満たせば点数と手筋。 */
 export function evaluate(def: LevelDef, band: Band, full = true): Cand | null {
@@ -76,11 +109,9 @@ export function evaluate(def: LevelDef, band: Band, full = true): Cand | null {
   return cand;
 }
 
-const pick = <T>(rng: () => number, xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)]!;
-const randInt = (rng: () => number, a: number, b: number): number => a + Math.floor(rng() * (b - a + 1));
 
-/** 骨格から 1 つ候補を作る（条件は見ない）。 */
-function skeleton(band: Band, rng: () => number): LevelDef | null {
+/** 骨格から 1 つ候補を作る（条件は見ない）。total は使うカードの合計枚数。 */
+function skeleton(band: Band, total: number, rng: () => number): LevelDef | null {
   const w = randInt(rng, band.w[0], band.w[1]);
   const h = randInt(rng, band.h[0], band.h[1]);
   const rockP = band.rock[0] + rng() * (band.rock[1] - band.rock[0]);
@@ -102,9 +133,10 @@ function skeleton(band: Band, rng: () => number): LevelDef | null {
   for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) if (grid[r]![c] !== '#') floors.push(r * w + c);
   if (floors.length < 6) return null;
   const start = pick(rng, floors);
-  const hand = pick(rng, band.hands).slice();
+  const dealt = dealCards(band, total, rng);
+  if (!dealt) return null;
+  const { hand, pickups: pickupCards } = dealt;
   const runs = randInt(rng, band.runs[0], band.runs[1]);
-  const pickupCards = band.pickups.length ? pick(rng, band.pickups) : [];
   const fishN = pick(rng, band.fish);
   const def: LevelDef = {
     id: '',
@@ -134,11 +166,11 @@ function skeleton(band: Band, rng: () => number): LevelDef | null {
       (p) => p !== ends[0] && L.itemAt[p]! < 0 && p !== n.pos,
     );
     const drops: Item[] = [];
-    if (pendingCards.length && k < runs - 1 && cells.length && rng() < 0.6 + k * 0.2) {
+    if (pendingCards.length && k < runs - 1 && cells.length && (rng() < 0.6 + k * 0.2 || runs - 1 - k <= pendingCards.length)) {
       const p = pick(rng, cells);
       drops.push({ r: Math.floor(p / w), c: p % w, kind: 'card', card: pendingCards.shift()! });
     }
-    if (pendingFish > 0 && cells.length && rng() < 0.5 + k * 0.25) {
+    if (pendingFish > 0 && cells.length && (rng() < 0.5 + k * 0.25 || runs - k <= pendingFish)) {
       const rest = cells.filter((p) => !drops.some((d) => d.r * w + d.c === p));
       if (rest.length) {
         const p = pick(rng, rest);
@@ -224,11 +256,55 @@ function trim(def: LevelDef): LevelDef {
   return { ...def, tiles, cat, home, items };
 }
 
-export function makeCandidate(band: Band, seed: number, iters = 120): Cand | null {
+const cardsOf = (d: LevelDef): number => d.hand.length + d.items.filter((i) => i.kind === 'card').length;
+const minRuns = (d: LevelDef): number => {
+  const L = compile(d);
+  return solve(L, initialState(L)).root.min;
+};
+
+/**
+ * 骨格を条件に寄せる: 実行回数は最少に合わせ、抜いても解ける札・盤のカードは抜く。
+ * 札を多めに配ってから抜くので、合計が target ちょうどになったものだけ返す。
+ */
+function repair(def: LevelDef, target: number): LevelDef | null {
+  const fishN = def.items.filter((i) => i.kind === 'fish').length;
+  const m = minRuns(def);
+  if (m === Infinity) return null;
+  let d: LevelDef = { ...def, hunger: m - fishN };
+  if (d.hunger < 1 || m < 2) return null;
+  for (let changed = true; changed && cardsOf(d) > target; ) {
+    changed = false;
+    for (const c of [...new Set(d.hand)]) {
+      const i = d.hand.indexOf(c);
+      const d2 = { ...d, hand: d.hand.filter((_, j) => j !== i) };
+      if (d2.hand.length && minRuns(d2) <= m) {
+        d = d2;
+        changed = true;
+        break;
+      }
+    }
+    if (changed) continue;
+    for (let i = 0; i < d.items.length; i++) {
+      if (d.items[i]!.kind !== 'card') continue;
+      const d2 = { ...d, items: d.items.filter((_, j) => j !== i) };
+      if (minRuns(d2) <= m) {
+        d = d2;
+        changed = true;
+        break;
+      }
+    }
+  }
+  return cardsOf(d) === target ? d : null;
+}
+
+export function makeCandidate(band: Band, total: number, seed: number, iters = 120): Cand | null {
   const rng = mulberry32(seed);
   let cur: Cand | null = null;
   for (let tries = 0; tries < 400 && !cur; tries++) {
-    const d = skeleton(band, rng);
+    // 1〜2 枚多めに配り、要らない札を抜いて target 枚にする
+    const extra = randInt(rng, 0, total >= 8 ? 0 : total === 7 ? 1 : 2);
+    const sk = skeleton(band, total + extra, rng);
+    const d = sk && repair(sk, total);
     if (d) cur = evaluate(d, band);
   }
   if (!cur) return null;

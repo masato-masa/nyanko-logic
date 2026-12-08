@@ -1,5 +1,5 @@
 // 全探索。実行のたびに「空腹度 + 残りの魚」が 1 ずつ減るので、状態のつながりに輪はできない。
-import { type Card, type Level, type State, type Step, handOf, isClear, isLoop, key, run } from './engine.ts';
+import { type Card, type Level, type State, DC, DR, MAX_EXPANDED, handOf, isClear, isLoop, key, loopTimes, run } from './engine.ts';
 
 const progCache = new Map<string, Card[][]>();
 
@@ -29,8 +29,8 @@ export function programsOf(hand: readonly Card[]): Card[][] {
 }
 
 export interface SolveOpts {
-  /** false を返した並びは使えないものとして探す（手筋が要るかの判定用） */
-  allow?: (prog: Card[], trace: Step[], hand: Card[]) => boolean;
+  /** false を返した並びは使えないものとして探す（手筋が要るかの判定用）。bumped はその回に空振りがあったか */
+  allow?: (prog: readonly Card[], bumped: boolean, hand: readonly Card[]) => boolean;
   /** 最初の手札をこれに差し替える */
   hand?: Card[];
 }
@@ -53,6 +53,69 @@ export interface Solved {
   states: number;
 }
 
+// ---- 並びを全部試す（前から 1 枚ずつ足す木をたどる。共通の頭は 1 回しか動かさない） ----
+const BUF: Card[] = new Array(MAX_EXPANDED);
+let sPos = 0, sDir = 0, sGot = 0, sHun = 0, sBump = false;
+/** BUF[from..to) の命令を、今の (sPos, sDir, sGot, sHun) から動かす */
+function exec(L: Level, from: number, to: number): void {
+  for (let i = from; i < to; i++) {
+    const card = BUF[i]!;
+    if (card === 'R') sDir = (sDir + 1) & 3;
+    else if (card === 'L') sDir = (sDir + 3) & 3;
+    else {
+      const r = Math.floor(sPos / L.w) + DR[sDir]!;
+      const c = (sPos % L.w) + DC[sDir]!;
+      let ok = false;
+      if (r >= 0 && r < L.h && c >= 0 && c < L.w) {
+        const ht = L.height[r * L.w + c]!;
+        const hNow = L.height[sPos]!;
+        ok = ht >= 0 && (card === 'J' ? ht <= hNow + 1 : ht <= hNow);
+      }
+      if (ok) {
+        sPos = r * L.w + c;
+        const it = L.itemAt[sPos]!;
+        if (it >= 0 && !(sGot & (1 << it))) {
+          sGot |= 1 << it;
+          if (L.def.items[it]!.kind === 'fish') sHun++;
+        }
+      } else sBump = true;
+    }
+  }
+}
+
+/** 手札で作れる並びを全部（同じ並びは 1 回）実行し、結果を cb に渡す。run() と同じ結果になる。 */
+export function forEachRun(L: Level, s: State, hand: readonly Card[], cb: (prog: readonly Card[], n: State, bumped: boolean) => void): void {
+  if (s.hunger <= 0) return;
+  const kinds = [...new Set(hand)].sort();
+  const left = kinds.map((c) => hand.filter((x) => x === c).length);
+  const prog: Card[] = [];
+  const rec = (len: number, pos: number, dir: number, got: number, hun: number, bump: boolean): void => {
+    for (let i = 0; i < kinds.length; i++) {
+      if (left[i] === 0) continue;
+      const c = kinds[i]!;
+      left[i]!--;
+      prog.push(c);
+      sPos = pos; sDir = dir; sGot = got; sHun = hun; sBump = bump;
+      let nlen = len;
+      if (isLoop(c)) {
+        const times = loopTimes(c);
+        for (let k = 1; k < times && nlen < MAX_EXPANDED; k++)
+          for (let j = 0; j < len && nlen < MAX_EXPANDED; j++) BUF[nlen++] = BUF[j]!;
+        exec(L, len, nlen);
+      } else if (len < MAX_EXPANDED) {
+        BUF[nlen++] = c;
+        exec(L, len, nlen);
+      }
+      const p2 = sPos, d2 = sDir, g2 = sGot, h2 = sHun, b2 = sBump;
+      cb(prog, { pos: p2, dir: d2, hunger: h2, got: g2 }, b2);
+      rec(nlen, p2, d2, g2, h2, b2);
+      prog.pop();
+      left[i]!++;
+    }
+  };
+  rec(0, s.pos, s.dir, s.got, s.hunger - 1, false);
+}
+
 export function solve(L: Level, s0: State, opts: SolveOpts = {}): Solved {
   const memo = new Map<number, Node>();
   const base = opts.hand ? { ...L, def: { ...L.def, hand: opts.hand } } : L;
@@ -63,24 +126,29 @@ export function solve(L: Level, s0: State, opts: SolveOpts = {}): Solved {
     const hit = memo.get(k);
     if (hit) return hit;
     const hand = handOf(base, s);
-    const progs = programsOf(hand);
+    // まず行き先をまとめる（同じ行き先は 1 度だけ調べる）
+    const dest = new Map<number, { n: State; times: number }>();
+    let total = 0;
+    forEachRun(base, s, hand, (prog, n, bumped) => {
+      total++;
+      if (opts.allow && !opts.allow(prog, bumped, hand)) return;
+      const kk = key(n);
+      const d = dest.get(kk);
+      if (d) d.times++;
+      else dest.set(kk, { n, times: 1 });
+    });
     let min = Infinity;
     let cnt = 0;
     let p = 0;
-    const seen = new Map<number, number>();
-    for (const prog of progs) {
-      const trace: Step[] | undefined = opts.allow ? [] : undefined;
-      const n = run(base, s, prog, trace)!;
-      if (opts.allow && !opts.allow(prog, trace!, hand)) continue;
+    let routes = 0;
+    for (const { n, times } of dest.values()) {
       const sub = visit(n);
       if (sub.min + 1 < min) min = sub.min + 1;
-      cnt += sub.cnt;
-      p += sub.p;
-      seen.set(key(n), sub.routes);
+      cnt += sub.cnt * times;
+      p += sub.p * times;
+      routes += sub.routes;
     }
-    let routes = 0;
-    for (const r of seen.values()) routes += r;
-    const node = { min, cnt, routes, p: p / progs.length };
+    const node = { min, cnt, routes, p: total ? p / total : 0 };
     memo.set(k, node);
     return node;
   };
@@ -91,20 +159,18 @@ export function solve(L: Level, s0: State, opts: SolveOpts = {}): Solved {
 export const solvable = (L: Level, s0: State, opts?: SolveOpts): boolean => solve(L, s0, opts).root.min < Infinity;
 
 /** ヒント: 今の状態から、最少の回数で家に着ける次の並び（なるべく短いもの） */
-export function nextProgram(L: Level, s: State): Card[] | null {
+/** memo に最初の状態から解いた結果を渡すと、解き直さずに使う（最初の状態から行ける状態は全部入っている） */
+export function nextProgram(L: Level, s: State, memo: Map<number, Node> = solve(L, s).memo): Card[] | null {
   if (isClear(L, s) || s.hunger <= 0) return null;
-  const { memo } = solve(L, s);
-  const progs = programsOf(handOf(L, s));
   let best: Card[] | null = null;
   let bestMin = Infinity;
-  for (const prog of progs) {
-    const n = run(L, s, prog)!;
+  forEachRun(L, s, handOf(L, s), (prog, n) => {
     const sub = isClear(L, n) ? 0 : n.hunger <= 0 ? Infinity : (memo.get(key(n))?.min ?? Infinity);
     if (sub < bestMin || (sub === bestMin && best && prog.length < best.length)) {
       bestMin = sub;
-      best = prog;
+      best = prog.slice();
     }
-  }
+  });
   return bestMin < Infinity ? best : null;
 }
 
@@ -124,18 +190,18 @@ export function oneSolution(L: Level, s0: State): Card[][] | null {
 // ---- 手筋の判定に使う「この並びは使えない」条件 ----
 export const NO = {
   /** ループを末尾以外に置く */
-  loopMid: (prog: Card[]): boolean => !prog.slice(0, -1).some(isLoop),
+  loopMid: (prog: readonly Card[]): boolean => !prog.slice(0, -1).some(isLoop),
   /** ループを使う */
-  loop: (prog: Card[]): boolean => !prog.some(isLoop),
+  loop: (prog: readonly Card[]): boolean => !prog.some(isLoop),
   /** 空振り（岩・段差・盤の端に当たる） */
-  bump: (_p: Card[], t: Step[]): boolean => !t.some((x) => x.kind === 'bump'),
+  bump: (_p: readonly Card[], bumped: boolean): boolean => !bumped,
   /** 手札を全部は使わない回 */
-  holdBack: (prog: Card[], _t: Step[], hand: Card[]): boolean => prog.length === hand.length,
+  holdBack: (prog: readonly Card[], _b: boolean, hand: readonly Card[]): boolean => prog.length === hand.length,
   /** ループの前に曲がりが入る（形をくり返す） */
-  turnLoop: (prog: Card[]): boolean => {
+  turnLoop: (prog: readonly Card[]): boolean => {
     const i = prog.findIndex(isLoop);
     return i < 0 || !prog.slice(0, i).some((c) => c === 'R' || c === 'L');
   },
   /** 曲がりから始める回 */
-  turnFirst: (prog: Card[]): boolean => !(prog[0] === 'R' || prog[0] === 'L'),
+  turnFirst: (prog: readonly Card[]): boolean => !(prog[0] === 'R' || prog[0] === 'L'),
 };
