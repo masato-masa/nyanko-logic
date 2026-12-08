@@ -1,5 +1,5 @@
 // 全探索。実行のたびに「空腹度 + 残りの魚」が 1 ずつ減るので、状態のつながりに輪はできない。
-import { type Card, type Level, type State, DC, DR, MAX_EXPANDED, handOf, isClear, isLoop, key, loopTimes, run } from './engine.ts';
+import { type Card, type Level, type State, MAX_EXPANDED, STEP, TURN, handOf, isClear, isLoop, isTurn, key, loopTimes, run, target } from './engine.ts';
 
 const progCache = new Map<string, Card[][]>();
 
@@ -60,19 +60,12 @@ let sPos = 0, sDir = 0, sGot = 0, sHun = 0, sBump = false;
 function exec(L: Level, from: number, to: number): void {
   for (let i = from; i < to; i++) {
     const card = BUF[i]!;
-    if (card === 'R') sDir = (sDir + 1) & 3;
-    else if (card === 'L') sDir = (sDir + 3) & 3;
+    const t = TURN[card];
+    if (t) sDir = (sDir + t) & 3;
     else {
-      const r = Math.floor(sPos / L.w) + DR[sDir]!;
-      const c = (sPos % L.w) + DC[sDir]!;
-      let ok = false;
-      if (r >= 0 && r < L.h && c >= 0 && c < L.w) {
-        const ht = L.height[r * L.w + c]!;
-        const hNow = L.height[sPos]!;
-        ok = ht >= 0 && (card === 'J' ? ht <= hNow + 1 : ht <= hNow);
-      }
-      if (ok) {
-        sPos = r * L.w + c;
+      const nx = target(L, sPos, (sDir + STEP[card]) & 3, card);
+      if (nx >= 0) {
+        sPos = nx;
         const it = L.itemAt[sPos]!;
         if (it >= 0 && !(sGot & (1 << it))) {
           sGot |= 1 << it;
@@ -200,8 +193,8 @@ export const NO = {
   /** ループの前に曲がりが入る（形をくり返す） */
   turnLoop: (prog: readonly Card[]): boolean => {
     const i = prog.findIndex(isLoop);
-    return i < 0 || !prog.slice(0, i).some((c) => c === 'R' || c === 'L');
+    return i < 0 || !prog.slice(0, i).some(isTurn);
   },
   /** 曲がりから始める回 */
-  turnFirst: (prog: readonly Card[]): boolean => !(prog[0] === 'R' || prog[0] === 'L'),
+  turnFirst: (prog: readonly Card[]): boolean => !isTurn(prog[0]!),
 };

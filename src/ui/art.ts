@@ -66,6 +66,15 @@ export function cardIcon(c: Card): string {
   switch (c) {
     case 'F':
       return S('<path d="M12 20 V5"/><path d="M6 11 L12 5 L18 11"/>');
+    // 向きを変えずに横・後ろへ進む: まっすぐの矢印（曲がった矢印は向きを変えるカード）
+    case 'MR':
+      return S('<path d="M4 12 H19"/><path d="M13 6 L19 12 L13 18"/>');
+    case 'ML':
+      return S('<path d="M20 12 H5"/><path d="M11 6 L5 12 L11 18"/>');
+    case 'MB':
+      return S('<path d="M12 4 V19"/><path d="M6 13 L12 19 L18 13"/>');
+    case 'U':
+      return S('<path d="M8 20 V10 a4 4 0 0 1 8 0 V16"/><path d="M12 12 L16 16.5 L20 12"/>');
     case 'R':
       return S('<path d="M7 20 V12 a4 4 0 0 1 4 -4 H18"/><path d="M14 4 L18 8 L14 12"/>');
     case 'L':

@@ -3,13 +3,47 @@
 // - カードを横一列に並べて「実行」する。実行するたびに体力（コード上は hunger）が 1 減る。
 // - 使ったカードはなくならない。1 回の実行に置けるのは手札の枚数まで。
 // - ループ ×N は「置いた位置より前（最初からそこまで）」を合計 N 回にする。
-// - 前進は同じ高さか下りだけ。上り 1 段はジャンプでだけ上がれる。進めないときは空振りしてその場に残る。
+// - 歩くカード（前進・右へ・左へ・後ろへ）は同じ高さか下りだけ。ジャンプは目の前がちょうど 1 段上のときだけ登る。進めないときは空振りしてその場に残る。
 // - 盤面のカードは通ると拾い、次の実行から手札に入る。魚は通った時点で体力 +1。
 // - クリアは「実行が終わったときに家のマスにいる」こと。通過では届いていない。
 
-export type Card = 'F' | 'R' | 'L' | 'J' | 'X2' | 'X3';
-export const CARDS: Card[] = ['F', 'R', 'L', 'J', 'X2', 'X3'];
-export const CARD_NAME: Record<Card, string> = { F: '前進', R: '右を向く', L: '左を向く', J: 'ジャンプ', X2: '繰り返し×2', X3: '繰り返し×3' };
+// F 前進 / MR 右へ進む / ML 左へ進む / MB 後ろへ進む（MR・ML・MB は向きを変えずに 1 マス。2026-12-08 追加）
+// R 右を向く / L 左を向く / U 後ろを向く（2026-12-08 追加） / J ジャンプ / X2・X3 繰り返し
+export type Card = 'F' | 'MR' | 'ML' | 'MB' | 'R' | 'L' | 'U' | 'J' | 'X2' | 'X3';
+export const CARDS: Card[] = ['F', 'MR', 'ML', 'MB', 'R', 'L', 'U', 'J', 'X2', 'X3'];
+export const CARD_NAME: Record<Card, string> = {
+  F: '前進',
+  MR: '右へ進む',
+  ML: '左へ進む',
+  MB: '後ろへ進む',
+  R: '右を向く',
+  L: '左を向く',
+  U: '後ろを向く',
+  J: 'ジャンプ',
+  X2: '繰り返し×2',
+  X3: '繰り返し×3',
+};
+/** 向きを変えるカードの回る量（右回りに 90° 単位）。向きを変えないカードは 0 */
+export const TURN: Record<Card, number> = { F: 0, MR: 0, ML: 0, MB: 0, R: 1, L: 3, U: 2, J: 0, X2: 0, X3: 0 };
+/** 進むカードの進む向き（今の向きから右回りに 90° 単位）。進まないカードは -1 */
+export const STEP: Record<Card, number> = { F: 0, MR: 1, ML: 3, MB: 2, R: -1, L: -1, U: -1, J: 0, X2: -1, X3: -1 };
+export const isTurn = (c: Card): boolean => TURN[c] !== 0;
+/**
+ * pos から向き d へ card で進めるか。進めるなら行き先、だめなら -1。
+ * 歩く（前進・右へ・左へ・後ろへ）は同じ高さか下りだけ。
+ * ジャンプは目の前がちょうど 1 段上のときだけ登る（2026-12-08 変更。平地・下り・2 段以上・岩・盤の外は空振り）。
+ */
+export function target(L: Level, pos: number, d: number, card: Card): number {
+  const r = Math.floor(pos / L.w) + DR[d]!;
+  const c = (pos % L.w) + DC[d]!;
+  if (r < 0 || r >= L.h || c < 0 || c >= L.w) return -1;
+  const to = r * L.w + c;
+  const ht = L.height[to]!;
+  const hNow = L.height[pos]!;
+  if (ht < 0) return -1;
+  if (card === 'J') return ht === hNow + 1 ? to : -1;
+  return ht <= hNow ? to : -1;
+}
 
 export interface Item {
   r: number;
@@ -137,23 +171,13 @@ export function run(L: Level, s: State, prog: readonly Card[], trace?: Step[]): 
   for (const card of cmds) {
     let kind: StepKind;
     let pick = -1;
-    if (card === 'R') {
-      dir = (dir + 1) & 3;
-      kind = 'turn';
-    } else if (card === 'L') {
-      dir = (dir + 3) & 3;
+    if (isTurn(card)) {
+      dir = (dir + TURN[card]) & 3;
       kind = 'turn';
     } else {
-      const r = Math.floor(pos / L.w) + DR[dir]!;
-      const c = (pos % L.w) + DC[dir]!;
-      const hNow = L.height[pos]!;
-      let ok = false;
-      if (r >= 0 && r < L.h && c >= 0 && c < L.w) {
-        const ht = L.height[r * L.w + c]!;
-        ok = ht >= 0 && (card === 'J' ? ht <= hNow + 1 : ht <= hNow);
-      }
-      if (ok) {
-        pos = r * L.w + c;
+      const to = target(L, pos, (dir + STEP[card]) & 3, card);
+      if (to >= 0) {
+        pos = to;
         kind = card === 'J' ? 'jump' : 'move';
         const it = L.itemAt[pos]!;
         if (it >= 0 && !(got & (1 << it))) {

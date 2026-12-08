@@ -2,11 +2,11 @@
 // 1. 盤（岩・高さ）と猫の位置を置き、手札で「わざと解く並び」を実行回数ぶん決めて動かす。行き着いた所を家にする（解の骨格から逆算）。
 // 2. ソルバーで条件を確かめる: 最少の実行回数 = 空腹度（余裕なし）、手札のどの 1 枚を抜いても解けない、盤面の物はどれも要る、帯の手筋が要る。
 // 3. 岩と高さを山登りで動かし、「でたらめに並べて解ける確率」を下げる（＝工夫が要る）。最後に、外しても難しさが変わらない岩を外す。
-import { type Card, type Item, type LevelDef, compile, initialState, isLoop, run } from '../src/engine.ts';
+import { type Card, type Item, type LevelDef, compile, initialState, isLoop, isTurn, run } from '../src/engine.ts';
 import { NO, type SolveOpts, programsOf, solve } from '../src/solver.ts';
 import { mulberry32 } from '../src/rng.ts';
 
-export type Need = 'pick' | 'fish' | 'jump' | 'loop';
+export type Need = 'pick' | 'fish' | 'jump' | 'loop' | 'side';
 export interface Band {
   name: string;
   /** 使うカードの合計枚数（最初の手札 + 盤のカード）→ 面の数 */
@@ -42,7 +42,13 @@ export function dealCards(band: Band, total: number, rng: () => number): { hand:
     const xs = [...all(), c];
     const loops = xs.filter(isLoop).length;
     // 7 枚以上でくりかえし 2 枚は並びの数が 10 倍近くに増えて探索が重いので 1 枚まで
-    return loops <= (total >= 7 ? 1 : 2) && xs.filter((x) => x === 'X3').length <= 1 && xs.filter((x) => x === 'R' || x === 'L').length <= 3;
+    // カードの種類は 5 種まで（種類が増えるほど並べ方が増えて読みが重い。6 枚で 4 種 522 通り → 6 種 1956 通り）
+    return (
+      loops <= (total >= 7 ? 1 : 2) &&
+      xs.filter((x) => x === 'X3').length <= 1 &&
+      xs.filter(isTurn).length <= 3 &&
+      new Set(xs).size <= 5
+    );
   };
   for (let t = 0; t < 200 && hand.length < total - np; t++) {
     const c = pick(rng, band.pool);
@@ -102,6 +108,8 @@ export function evaluate(def: LevelDef, band: Band, full = true): Cand | null {
   if (fishN > 0) needs.push('fish');
   if (def.hand.includes('J') || def.items.some((i) => i.card === 'J')) needs.push('jump');
   if (def.hand.some(isLoop) || def.items.some((i) => i.card && isLoop(i.card))) needs.push('loop');
+  const SIDE = ['U', 'MR', 'ML', 'MB'];
+  if (def.hand.some((c) => SIDE.includes(c)) || def.items.some((i) => i.card && SIDE.includes(i.card))) needs.push('side');
   for (const n of band.need) if (!needs.includes(n)) return null;
   if (band.needAny && needs.filter((n) => band.needAny!.from.includes(n)).length < band.needAny.n) return null;
   cand.needs = needs;

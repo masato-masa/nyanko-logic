@@ -1,4 +1,4 @@
-// 全面の検算。engine.ts / solver.ts を読まずに、仕様のルールだけから書いた別実装（実装 B）で幅優先に探す。
+// 全面の検算（2026-12-08: 後ろを向く・横/後ろへ進む・ジャンプは 1 段上のときだけ、を足した）。engine.ts / solver.ts を読まずに、仕様のルールだけから書いた別実装（実装 B）で幅優先に探す。
 // 確かめること: 最少の実行回数 = 空腹度 + 魚の数、手札のどの 1 枚を抜いても解けない、盤の物はどれも要る、ID が 1〜100 の連番。
 import { readFileSync } from 'node:fs';
 
@@ -62,12 +62,18 @@ function minRuns(d: Def): number {
         for (const x of cmds) {
           if (x === 'R') dir = (dir + 1) % 4;
           else if (x === 'L') dir = (dir + 3) % 4;
+          else if (x === 'U') dir = (dir + 2) % 4;
           else {
-            const nr = r + mv[dir]![0]!;
-            const nc = c + mv[dir]![1]!;
+            // 前進・ジャンプは前、右へ進むは右手、左へ進むは左手、後ろへ進むは背中の側（向きは変えない）
+            const side = x === 'MR' ? 1 : x === 'ML' ? 3 : x === 'MB' ? 2 : 0;
+            const m = mv[(dir + side) % 4]!;
+            const nr = r + m[0]!;
+            const nc = c + m[1]!;
             const t = ht(nr, nc);
-            const up = x === 'J' ? 1 : 0;
-            if (t >= 0 && t <= ht(r, c) + up) {
+            const here = ht(r, c);
+            // ジャンプはちょうど 1 段上のときだけ。歩くのは同じ高さか下り
+            const ok = x === 'J' ? t === here + 1 : t >= 0 && t <= here;
+            if (ok) {
               r = nr;
               c = nc;
               const ii = d.items.findIndex((it) => it.r === r && it.c === c);
