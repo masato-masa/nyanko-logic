@@ -84,9 +84,16 @@ export function cardIcon(c: Card): string {
     case 'X2':
     case 'X3':
       return S('<path d="M18 9 a7 7 0 1 0 1.5 6"/><path d="M19 3.5 V9 H13.5"/>');
+    // if: 目の前の岩（ごつごつした石）。「次の 1 枚・2 枚」は下の小さな数字
+    case 'I1':
+    case 'I2':
+      return S('<path d="M4 18 L6 9 L11 5 L18 7 L20 14 L16 19 Z"/><path d="M9 12 L13 14"/>');
+    // 無限ループ: ∞
+    case 'IN':
+      return S('<path d="M12 12 C9.5 7 3 7 3 12 C3 17 9.5 17 12 12 C14.5 7 21 7 21 12 C21 17 14.5 17 12 12 Z"/>');
   }
 }
-export const cardLabel = (c: Card): string => (c === 'X2' ? '×2' : c === 'X3' ? '×3' : '');
+export const cardLabel = (c: Card): string => (c === 'X2' ? '×2' : c === 'X3' ? '×3' : c === 'I1' ? '次1枚' : c === 'I2' ? '次2枚' : '');
 /** カード 1 枚の HTML（手札・並び・ヘルプで共通） */
 export const cardHtml = (c: Card, extra = ''): string =>
   `<span class="card-face k-${c}${extra}"><span class="card-ico">${cardIcon(c)}</span>${cardLabel(c) ? `<span class="card-n">${cardLabel(c)}</span>` : ''}</span>`;

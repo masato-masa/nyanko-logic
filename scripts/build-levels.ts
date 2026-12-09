@@ -21,21 +21,31 @@ if (!isMainThread) {
   }
   parentPort!.postMessage(out);
 } else {
-  const mult = Number(process.argv[2] ?? '8');
-  mkdirSync('build', { recursive: true });
+  const argv = process.argv.slice(2);
+  const flag = (name: string, def: string): string => {
+    const i = argv.indexOf(name);
+    return i >= 0 ? argv[i + 1]! : def;
+  };
+  const multArg = argv.find((a, k) => /^[0-9]+$/.test(a) && argv[k - 1] !== '--stages');
+  const mult = Number(multArg ?? '8');
+  /** 何面作るか: 100（全部）か 20（仕様が固まるまでの絞り込み）。20 のときは各帯の q20 を使う */
+  const stages = Number(flag('--stages', '100'));
+  const dir = flag('--dir', 'build');
+  const quotaOf = (b: (typeof BANDS)[number]): Record<number, number> => (stages === 20 ? b.q20 : b.quota);
+  mkdirSync(dir, { recursive: true });
   const t0 = Date.now();
   const cores = Math.max(1, availableParallelism() - 1);
   const pools = new Map<string, Cand[]>();
   const jobs: { band: (typeof BANDS)[number]; total: number; seeds: number[] }[] = [];
   for (const [bi, band] of BANDS.entries()) {
-    const file = `build/pool-${band.name}.json`;
+    const file = `${dir}/pool-${band.name}.json`;
     if (existsSync(file) && !process.argv.includes('--fresh')) {
       pools.set(band.name, JSON.parse(readFileSync(file, 'utf8')) as Cand[]);
       continue;
     }
     pools.set(band.name, []);
     // 合計枚数ごとに候補を作る。1 つの仕事は 2 個ずつ（重い札の多い面が後ろに偏らないよう細かく切る）
-    for (const [tot, q] of Object.entries(band.quota)) {
+    for (const [tot, q] of Object.entries(quotaOf(band))) {
       const total = Number(tot);
       const n = Math.max(6, q * mult);
       for (let i = 0; i < n; i += 2) jobs.push({ band, total, seeds: Array.from({ length: Math.min(2, n - i) }, (_, k) => (bi + 1) * 1000000 + total * 10000 + i + k) });
@@ -61,7 +71,7 @@ if (!isMainThread) {
     };
     launch();
   });
-  for (const band of BANDS) writeFileSync(`build/pool-${band.name}.json`, JSON.stringify(pools.get(band.name)));
+  for (const band of BANDS) writeFileSync(`${dir}/pool-${band.name}.json`, JSON.stringify(pools.get(band.name)));
   console.log(`候補づくり ${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
 
   // 帯ごとに選ぶ: 同じ盤・同じ並びは 1 つに。易しい順に並べ、帯の lo〜hi の分位から等間隔に取る。
@@ -77,7 +87,7 @@ if (!isMainThread) {
         return c.routes <= 4;
       })
       .sort((a, b) => a.score - b.score);
-    const fixed = (band.fixed ?? []).map((d) => {
+    const fixed = (band.fixed ?? []).filter((d) => (quotaOf(band)[d.hand.length + d.items.filter((i) => i.kind === 'card').length] ?? 0) > 0).map((d) => {
       const e = evaluate(d, { ...band, need: [], needAny: undefined });
       if (!e) throw new Error(`手で作った面が条件を満たさない: ${band.name}`);
       return e;
@@ -85,7 +95,7 @@ if (!isMainThread) {
     // 合計枚数ごとに、点の分位から等間隔に選ぶ。手で作った面のぶんは、その枚数の枠から引く。
     const cardsOf = (d: LevelDef): number => d.hand.length + d.items.filter((i) => i.kind === 'card').length;
     const picked: Cand[] = [];
-    for (const [tot, q0] of Object.entries(band.quota)) {
+    for (const [tot, q0] of Object.entries(quotaOf(band))) {
       const total = Number(tot);
       const want = q0 - fixed.filter((f) => cardsOf(f.def) === total).length;
       if (want <= 0) continue;
@@ -106,9 +116,11 @@ if (!isMainThread) {
     }
     picked.sort((a, b) => a.score - b.score);
     for (const c of [...fixed, ...picked]) levels.push({ ...c.def, band: band.name, score: Number(c.score.toFixed(2)), feats: c.feats, needs: c.needs });
-    console.log(`${band.name}: 候補 ${pool.length} → ${band.count} 面、点 ${picked[0]!.score.toFixed(1)}〜${picked.at(-1)!.score.toFixed(1)}、枚数 ${[...fixed, ...picked].map((c) => cardsOf(c.def)).join(',')}`);
+    console.log(`${band.name}: 候補 ${pool.length} → ${picked.length + fixed.length} 面、点 ${(picked[0] ?? fixed[0]!).score.toFixed(1)}〜${(picked.at(-1) ?? fixed[0]!).score.toFixed(1)}、枚数 ${[...fixed, ...picked].map((c) => cardsOf(c.def)).join(',')}`);
   }
   levels.forEach((l, i) => (l.id = String(i + 1)));
-  writeFileSync('src/levels.json', JSON.stringify(levels, null, 0).replace(/\},\{"id"/g, '},\n{"id"') + '\n');
-  console.log(`全 ${levels.length} 面を src/levels.json に書きました`);
+  const json = JSON.stringify(levels, null, 0).replace(/\},\{"id"/g, '},\n{"id"') + '\n';
+  writeFileSync(`${dir}/levels-${stages}.json`, json);
+  if (argv.includes('--apply')) writeFileSync('src/levels.json', json);
+  console.log(`全 ${levels.length} 面（${stages} 面版）を ${dir}/levels-${stages}.json に書きました。計 ${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
 }

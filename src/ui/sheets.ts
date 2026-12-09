@@ -25,7 +25,7 @@ function openSheet(body: string, wire?: (root: HTMLElement, close: () => void) =
 }
 
 export function openHelpSheet(): void {
-  const row = (c: Card, how: string): string => `<li class="help-row"><span class="help-pic">${cardHtml(c)}</span><span><b>${CARD_NAME[c].replace(/×\d/, '')}</b>　${how}</span></li>`;
+  const row = (c: Card, how: string): string => `<li class="help-row"><span class="help-pic">${cardHtml(c)}</span><span><b>${CARD_NAME[c].replace(/×\d/, '').replace(/ 次の?\d枚$/, '').replace('もし岩なら', 'もし岩なら（if）')}</b>　${how}</span></li>`;
   openSheet(
     `<h2 class="sheet-title">遊び方</h2>
      <div class="help-list help-body">
@@ -44,6 +44,8 @@ export function openHelpSheet(): void {
        ${row('U', 'その場で後ろを向く。')}
        ${row('J', '目の前に段差があるときだけ、その段に登る。それ以外のときは動かない。')}
        ${row('X2', 'それより前に並べたカード全部を、合わせて 2 回繰り返す（×3 なら 3 回）。')}
+       ${row('I1', '目の前が岩のときだけ、すぐ後ろの 1 枚を実行する（岩でなければ飛ばす）。「次 2 枚」ならすぐ後ろの 2 枚。')}
+       ${row('IN', 'それより前に並べたカード全部を、お家に着くまで何度でも繰り返す。お家に着いたらそこで止まる。着けないまま同じ所に戻る並びは動かせない。列の最後に置く。')}
      </ul>
      <p class="help-extra">盤の上のカードは、通ると拾えて次の実行から使えます。魚の上を通ると体力が 1 回復します。緑の高いマスが段差です（高さは 1 段だけ）。</p>
      </div>

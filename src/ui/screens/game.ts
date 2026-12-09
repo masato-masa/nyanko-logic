@@ -1,4 +1,4 @@
-import { type Card, type Level, type State, type Step, CARD_NAME, compile, expandIdx, handOf, initialState, isClear, run } from '../../engine.ts';
+import { type Card, type Level, type State, type Step, CARD_NAME, compile, handOf, initialState, isClear, run } from '../../engine.ts';
 import { ALL_LEVELS, getLevel, nextLevelId } from '../../levels.ts';
 import { type Node, nextProgram, solve } from '../../solver.ts';
 import { cardHtml, cardItemArt, catArt, fishArt, homeArt, loadArt, rockArt } from '../art.ts';
@@ -246,13 +246,18 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     if (busy) return;
     const p = prog();
     if (!p.length || cur.hunger <= 0) return;
-    busy = true;
-    fresh = new Set();
     const before = cur;
     const trace: Step[] = [];
-    const after = run(L, cur, p, trace)!;
-    const idx = expandIdx(p);
-    const ms = fast ? 60 : Math.max(110, Math.min(300, 3600 / Math.max(1, trace.length)));
+    const after = run(L, cur, p, trace);
+    if (!after) {
+      // 無限ループが家に着けないまま同じ所に戻る。動かさず、体力も減らさない
+      sfx.bump();
+      toast('止まらない並びです。家に着けません');
+      return;
+    }
+    busy = true;
+    fresh = new Set();
+    const ms = fast ? 40 : Math.max(40, Math.min(300, 3600 / Math.max(1, trace.length)));
     cur = { ...before, hunger: before.hunger - 1 };
     drawStatus();
     sfx.resetSteps();
@@ -260,9 +265,11 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     const tick = (): void => {
       if (i >= trace.length) return finish(before, p, after);
       const st = trace[i]!;
-      drawDeck(idx[i]!);
+      drawDeck(st.i);
       placeCat(st.pos, st.dir, true);
-      if (st.kind === 'bump') {
+      if (st.kind === 'skip') {
+        // if の条件が合わず、動かなかった
+      } else if (st.kind === 'bump') {
         bounce('bump');
         sfx.bump();
       } else if (st.kind === 'jump') {
@@ -282,7 +289,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       cur = { ...cur, hunger: st.hunger };
       drawStatus();
       i++;
-      later(tick, ms);
+      later(tick, st.kind === 'skip' ? ms * 0.4 : ms);
     };
     later(tick, 120);
   };
@@ -309,6 +316,15 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     if (cur.hunger <= 0) sfx.empty();
   };
 
+  const toast = (text: string): void => {
+    wrap.querySelector('.toast')?.remove();
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.setAttribute('role', 'status');
+    el.textContent = text;
+    wrap.appendChild(el);
+    later(() => el.remove(), 2300);
+  };
   const undo = (): void => {
     if (busy || !hist.length) return;
     const last = hist.pop()!;
@@ -372,6 +388,11 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     const hc = el.closest<HTMLElement>('.hcard');
     if (hc && !hc.hasAttribute('disabled')) {
       const i = Number(hc.dataset.i);
+      // 無限ループの後ろには置けない（そこから先は動かないため）
+      if (row.some((k) => hand()[k] === 'IN')) {
+        toast('無限ループは列の最後に置きます');
+        return;
+      }
       if (!row.includes(i) && row.length < hand().length) {
         row.push(i);
         fresh.delete(i);

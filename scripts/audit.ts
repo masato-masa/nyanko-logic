@@ -1,13 +1,15 @@
-// 全面の検算（2026-12-08: 後ろを向く・横/後ろへ進む・ジャンプは 1 段上のときだけ、を足した）。engine.ts / solver.ts を読まずに、仕様のルールだけから書いた別実装（実装 B）で幅優先に探す。
-// 確かめること: 最少の実行回数 = 空腹度 + 魚の数、手札のどの 1 枚を抜いても解けない、盤の物はどれも要る、ID が 1〜100 の連番。
+// 全面の検算（2026-12-09: if・無限ループを足した）。engine.ts / solver.ts を読まずに、仕様のルールだけから書いた別実装（実装 B）で幅優先に探す。
+// 確かめること: 最少の実行回数 = 空腹度 + 魚の数、手札のどの 1 枚を抜いても解けない、盤の物はどれも要る、段差は 1 段まで、ID が 1〜N の連番。
+// 実装 A（solver.ts）との違い: if の守りは「if のカードごとに守る位置の集合」で作る／無限ループの「止まらない」は状態の回数の上限で見る。
 import { readFileSync } from 'node:fs';
 
 type C = string;
 interface Def { id: string; tiles: string[]; cat: number[]; home: number[]; hand: C[]; items: { r: number; c: number; kind: string; card?: C }[]; hunger: number }
-const levels = JSON.parse(readFileSync(new URL('../src/levels.json', import.meta.url), 'utf8')) as Def[];
+const file = process.argv[2] ?? '../src/levels.json';
+const levels = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as Def[];
 
 const permCache = new Map<string, C[][]>();
-/** 手札から作れる並び（長さ 1〜手札の枚数、同じ並びは 1 つ）。札の種類ごとの残り枚数をたどって作る */
+/** 手札から作れる並び（長さ 1〜手札の枚数、同じ並びは 1 つ）。無限ループ（IN）の後ろには何も置かない */
 function perms(hand: C[]): C[][] {
   const k = [...hand].sort().join(' ');
   const hit = permCache.get(k);
@@ -17,6 +19,7 @@ function perms(hand: C[]): C[][] {
   const out: C[][] = [];
   const go = (cur: C[]): void => {
     if (cur.length) out.push(cur.slice());
+    if (cur.length && cur[cur.length - 1] === 'IN') return;
     for (const [c, n] of count) {
       if (!n) continue;
       count.set(c, n - 1);
@@ -31,11 +34,37 @@ function perms(hand: C[]): C[][] {
   return out;
 }
 
+interface Op { card: C; guarded: boolean }
+/** 並びを命令の列にする。if は次の N 枚（ループのカードも 1 枚と数える）を「目の前が岩のときだけ」にする。ループは「それより前すべて」の繰り返し。 */
+function toOps(p: C[]): { ops: Op[]; inf: boolean } {
+  const covered = new Set<number>();
+  p.forEach((c, j) => {
+    const n = c === 'I1' ? 1 : c === 'I2' ? 2 : 0;
+    for (let q = 1; q <= n; q++) covered.add(j + q);
+  });
+  let ops: Op[] = [];
+  for (let j = 0; j < p.length; j++) {
+    const c = p[j]!;
+    if (c === 'IN') return { ops, inf: true };
+    if (c === 'I1' || c === 'I2') continue;
+    if (c === 'X2' || c === 'X3') {
+      const n = c === 'X2' ? 2 : 3;
+      const b = ops;
+      ops = [];
+      for (let i = 0; i < n; i++) ops = ops.concat(b);
+      ops = ops.slice(0, 64);
+    } else if (ops.length < 64) ops.push({ card: c, guarded: covered.has(j) });
+  }
+  return { ops, inf: false };
+}
+
 function minRuns(d: Def): number {
   const H = d.tiles.length;
   const W = d.tiles[0]!.length;
   const ht = (r: number, c: number): number => (r < 0 || c < 0 || r >= H || c >= W || d.tiles[r]![c] === '#' ? -1 : Number(d.tiles[r]![c]));
+  const isRock = (r: number, c: number): boolean => r >= 0 && c >= 0 && r < H && c < W && d.tiles[r]![c] === '#';
   const mv = [[-1, 0], [0, 1], [1, 0], [0, -1]];
+  const iterCap = 4 * H * W * (1 << d.items.length) + 2;
   type S = { r: number; c: number; d: number; hu: number; got: number[] };
   let frontier: S[] = [{ r: d.cat[0]!, c: d.cat[1]!, d: d.cat[2]!, hu: d.hunger, got: [] }];
   const seen = new Set<string>();
@@ -45,21 +74,16 @@ function minRuns(d: Def): number {
       if (s.hu < 1) continue;
       const hand = [...d.hand, ...s.got.filter((i) => d.items[i]!.kind === 'card').map((i) => d.items[i]!.card!)];
       for (const p of perms(hand)) {
-        // ループの展開: そこまでの並び全体を N 回
-        let cmds: C[] = [];
-        for (const c of p) {
-          if (c === 'X2' || c === 'X3') {
-            const n = c === 'X2' ? 2 : 3;
-            const b = cmds;
-            cmds = [];
-            for (let i = 0; i < n; i++) cmds = cmds.concat(b);
-            cmds = cmds.slice(0, 64);
-          } else if (cmds.length < 64) cmds.push(c);
-        }
+        const { ops, inf } = toOps(p);
         let { r, c, d: dir, hu } = s;
         hu -= 1;
         const got = s.got.slice();
-        for (const x of cmds) {
+        const doOp = (op: Op): void => {
+          const x = op.card;
+          if (op.guarded) {
+            const m = mv[dir]!;
+            if (!isRock(r + m[0]!, c + m[1]!)) return;
+          }
           if (x === 'R') dir = (dir + 1) % 4;
           else if (x === 'L') dir = (dir + 3) % 4;
           else if (x === 'U') dir = (dir + 2) % 4;
@@ -83,8 +107,24 @@ function minRuns(d: Def): number {
               }
             }
           }
+        };
+        const atHome = (): boolean => r === d.home[0] && c === d.home[1];
+        if (inf) {
+          // 無限ループ: 家に着いた瞬間に止まる。状態の数より多く回しても着かなければ止まらない（その並びは動かせない）
+          let arrived = false;
+          for (let it = 0; it < iterCap && !arrived && ops.length > 0; it++)
+            for (const op of ops) {
+              doOp(op);
+              if (atHome()) {
+                arrived = true;
+                break;
+              }
+            }
+          if (!arrived) continue;
+          return runs;
         }
-        if (r === d.home[0] && c === d.home[1]) return runs;
+        for (const op of ops) doOp(op);
+        if (atHome()) return runs;
         const k = [r, c, dir, hu, got.sort().join('.')].join(',');
         if (seen.has(k)) continue;
         seen.add(k);

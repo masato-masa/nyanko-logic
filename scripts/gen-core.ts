@@ -2,11 +2,11 @@
 // 1. 盤（岩・高さ）と猫の位置を置き、手札で「わざと解く並び」を実行回数ぶん決めて動かす。行き着いた所を家にする（解の骨格から逆算）。
 // 2. ソルバーで条件を確かめる: 最少の実行回数 = 空腹度（余裕なし）、手札のどの 1 枚を抜いても解けない、盤面の物はどれも要る、帯の手筋が要る。
 // 3. 岩と高さを山登りで動かし、「でたらめに並べて解ける確率」を下げる（＝工夫が要る）。最後に、外しても難しさが変わらない岩を外す。
-import { type Card, type Item, type LevelDef, compile, initialState, isLoop, isTurn, run } from '../src/engine.ts';
+import { type Card, type Item, type LevelDef, DC, DR, STEP, TURN, compile, expandOps, initialState, isInf, isIf, isLoop, isTurn, run } from '../src/engine.ts';
 import { NO, type SolveOpts, programsOf, solve } from '../src/solver.ts';
 import { mulberry32 } from '../src/rng.ts';
 
-export type Need = 'pick' | 'fish' | 'jump' | 'loop' | 'side';
+export type Need = 'pick' | 'fish' | 'jump' | 'loop' | 'side' | 'inf' | 'if';
 export interface Band {
   name: string;
   /** 使うカードの合計枚数（最初の手札 + 盤のカード）→ 面の数 */
@@ -29,6 +29,12 @@ export interface Band {
   need: Need[];
   /** 少なくともこの数だけ要る（mix 用） */
   needAny?: { from: Need[]; n: number };
+  /**
+   * 無限ループ・if の面の作り方（2026-12-09）: 盤を「歩きながら決める」。決まっていないマスは猫が確かめに行った時点で
+   * 岩か床かをくじで決め、最後の実行で無限ループを動かして通ったマスの 1 つを家にする。
+   * border: 外周を岩で囲む（迷路）。rock: 決まらなかったマスを岩にする確率（迷路は 1）。open: 前に進めるマスが床になる確率。
+   */
+  grow?: { border: boolean; rock: number; open: number };
 }
 
 /** 合計 total 枚になる手札と盤のカードを作る。くりかえしは 2 枚まで（7 枚以上は 1 枚）、×3 は 1 枚まで、曲がりは 3 枚まで。 */
@@ -40,6 +46,7 @@ export function dealCards(band: Band, total: number, rng: () => number): { hand:
   const all = (): Card[] => [...hand, ...pickups];
   const ok = (c: Card): boolean => {
     const xs = [...all(), c];
+    if (xs.filter(isInf).length > 1 || xs.filter(isIf).length > 2) return false;
     const loops = xs.filter(isLoop).length;
     // 7 枚以上でくりかえし 2 枚は並びの数が 10 倍近くに増えて探索が重いので 1 枚まで
     // カードの種類は 5 種まで（種類が増えるほど並べ方が増えて読みが重い。6 枚で 4 種 522 通り → 6 種 1956 通り）
@@ -110,6 +117,8 @@ export function evaluate(def: LevelDef, band: Band, full = true): Cand | null {
   if (def.hand.some(isLoop) || def.items.some((i) => i.card && isLoop(i.card))) needs.push('loop');
   const SIDE = ['U', 'MR', 'ML', 'MB'];
   if (def.hand.some((c) => SIDE.includes(c)) || def.items.some((i) => i.card && SIDE.includes(i.card))) needs.push('side');
+  if (def.hand.some(isInf)) needs.push('inf');
+  if (def.hand.some(isIf)) needs.push('if');
   for (const n of band.need) if (!needs.includes(n)) return null;
   if (band.needAny && needs.filter((n) => band.needAny!.from.includes(n)).length < band.needAny.n) return null;
   cand.needs = needs;
@@ -201,6 +210,93 @@ function skeleton(band: Band, total: number, rng: () => number): LevelDef | null
   return def;
 }
 
+/** 歩きながら盤を決めて 1 つ候補を作る（無限ループ・if の面）。total は使うカードの合計枚数。 */
+function skeletonGrow(band: Band, total: number, rng: () => number): LevelDef | null {
+  const g = band.grow!;
+  const w = randInt(rng, band.w[0], band.w[1]);
+  const h = randInt(rng, band.h[0], band.h[1]);
+  const UNK = -2;
+  const world = new Int8Array(w * h).fill(UNK);
+  if (g.border)
+    for (let r = 0; r < h; r++)
+      for (let c = 0; c < w; c++) if (r === 0 || c === 0 || r === h - 1 || c === w - 1) world[r * w + c] = -1;
+  const res = (p: number): number => {
+    if (world[p] === UNK) world[p] = rng() < g.open ? 0 : -1;
+    return world[p]!;
+  };
+  const nb = (p: number, d: number): number => {
+    const r = Math.floor(p / w) + DR[d]!;
+    const c = (p % w) + DC[d]!;
+    return r < 0 || r >= h || c < 0 || c >= w ? -1 : r * w + c;
+  };
+  const dealt = dealCards(band, total, rng);
+  if (!dealt) return null;
+  const hand = dealt.hand;
+  const runs = randInt(rng, band.runs[0], band.runs[1]);
+  let pos = randInt(rng, 1, h - 2) * w + randInt(rng, 1, w - 2);
+  world[pos] = 0;
+  let dir = randInt(rng, 0, 3);
+  const cat: [number, number, number] = [Math.floor(pos / w), pos % w, dir];
+  const ends = [pos];
+  let home = -1;
+  const all = programsOf(hand);
+  for (let k = 0; k < runs; k++) {
+    const last = k === runs - 1;
+    const pool = all.filter((p) => p.length >= Math.min(2, hand.length) && (last ? p.some(isInf) : !p.some(isInf)));
+    if (!pool.length) return null;
+    // なるべく手札を全部使う並びにする（使わない札は後で抜かれる）
+    const maxLen = Math.max(...pool.map((p) => p.length));
+    const best = pool.filter((p) => p.length >= maxLen - (rng() < 0.3 ? 1 : 0));
+    const prog = pick(rng, best);
+    const { ops, inf } = expandOps(prog);
+    const seq: number[] = [];
+    const step = (op: { i: number; g: boolean }): void => {
+      const card = prog[op.i]!;
+      if (op.g) {
+        const f = nb(pos, dir);
+        if (!(f >= 0 && res(f) === -1)) return;
+      }
+      if (isTurn(card)) dir = (dir + TURN[card]) & 3;
+      else {
+        const to = nb(pos, (dir + STEP[card]) & 3);
+        if (to >= 0 && card !== 'J' && res(to) === 0) {
+          pos = to;
+          if (!seq.includes(pos)) seq.push(pos);
+        }
+      }
+    };
+    if (!inf) for (const op of ops) step(op);
+    else {
+      if (!ops.length) return null;
+      const seen = new Set<number>();
+      for (let it = 0; it < 80; it++) {
+        const key = dir * 4096 + pos;
+        if (seen.has(key)) break;
+        seen.add(key);
+        for (const op of ops) step(op);
+      }
+      // 通ったマスのうち、後半のどれかを家にする
+      const cand = seq.filter((p) => p !== ends[0] && !ends.includes(p));
+      if (cand.length < 3) return null;
+      home = cand[Math.min(cand.length - 1, Math.floor(cand.length * (0.4 + 0.6 * rng())))]!;
+      pos = home;
+    }
+    ends.push(pos);
+  }
+  if (home < 0 || ends.slice(0, -1).includes(home)) return null;
+  const rows: string[] = [];
+  for (let r = 0; r < h; r++) {
+    let row = '';
+    for (let c = 0; c < w; c++) {
+      const v = world[r * w + c]!;
+      row += v === 0 ? '0' : v === -1 ? '#' : rng() < g.rock ? '#' : '0';
+    }
+    rows.push(row);
+  }
+  const hh = [Math.floor(home / w), home % w] as [number, number];
+  return { id: '', tiles: rows, cat, home: hh, hand, items: [], hunger: runs };
+}
+
 function mutate(def: LevelDef, band: Band, rng: () => number): LevelDef {
   const h = def.tiles.length;
   const w = def.tiles[0]!.length;
@@ -211,6 +307,7 @@ function mutate(def: LevelDef, band: Band, rng: () => number): LevelDef {
     if (fixed.has(p)) continue;
     const r = Math.floor(p / w);
     const c = p % w;
+    if (band.grow?.border && (r === 0 || c === 0 || r === h - 1 || c === w - 1)) continue;
     const ch = g[r]![c]!;
     if (band.heights && ch !== '#' && rng() < 0.5) g[r]![c] = ch === '0' ? '1' : '0';
     else g[r]![c] = ch === '#' ? (band.heights ? String(randInt(rng, 0, 1)) : '0') : '#';
@@ -274,12 +371,12 @@ const minRuns = (d: LevelDef): number => {
  * 骨格を条件に寄せる: 実行回数は最少に合わせ、抜いても解ける札・盤のカードは抜く。
  * 札を多めに配ってから抜くので、合計が target ちょうどになったものだけ返す。
  */
-function repair(def: LevelDef, target: number): LevelDef | null {
+function repair(def: LevelDef, target: number, minM = 2): LevelDef | null {
   const fishN = def.items.filter((i) => i.kind === 'fish').length;
   const m = minRuns(def);
   if (m === Infinity) return null;
   let d: LevelDef = { ...def, hunger: m - fishN };
-  if (d.hunger < 1 || m < 2) return null;
+  if (d.hunger < 1 || m < minM) return null;
   for (let changed = true; changed && cardsOf(d) > target; ) {
     changed = false;
     for (const c of [...new Set(d.hand)]) {
@@ -311,8 +408,8 @@ export function makeCandidate(band: Band, total: number, seed: number, iters = 1
   for (let tries = 0; tries < 400 && !cur; tries++) {
     // 1〜2 枚多めに配り、要らない札を抜いて target 枚にする
     const extra = randInt(rng, 0, total >= 8 ? 0 : total === 7 ? 1 : 2);
-    const sk = skeleton(band, total + extra, rng);
-    const d = sk && repair(sk, total);
+    const sk = band.grow ? skeletonGrow(band, total + extra, rng) : skeleton(band, total + extra, rng);
+    const d = sk && repair(sk, total, band.grow ? 1 : 2);
     if (d) cur = evaluate(d, band);
   }
   if (!cur) return null;
@@ -323,6 +420,7 @@ export function makeCandidate(band: Band, total: number, seed: number, iters = 1
     const e = evaluate(d, band);
     if (e) cur = e;
   }
+  if (band.grow) return cur;
   cur = tidy(tidy(cur, band), band);
   const t = trim(cur.def);
   return evaluate(t, band) ?? cur;

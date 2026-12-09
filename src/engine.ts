@@ -9,8 +9,11 @@
 
 // F 前進 / MR 右へ進む / ML 左へ進む / MB 後ろへ進む（MR・ML・MB は向きを変えずに 1 マス。2026-12-08 追加）
 // R 右を向く / L 左を向く / U 後ろを向く（2026-12-08 追加） / J ジャンプ / X2・X3 繰り返し
-export type Card = 'F' | 'MR' | 'ML' | 'MB' | 'R' | 'L' | 'U' | 'J' | 'X2' | 'X3';
-export const CARDS: Card[] = ['F', 'MR', 'ML', 'MB', 'R', 'L', 'U', 'J', 'X2', 'X3'];
+// I1・I2 もし目の前が岩なら、次の 1 枚・2 枚だけ実行する（if）/ IN 無限ループ（2026-12-09 追加）:
+//   それより前に並べたカード全部を、家に着くまで繰り返す。IN は列の最後に置く（後ろに置いたカードは動かない）。
+//   家に着いた瞬間に止まる。着けないまま同じ状態に戻る（止まらない）並びは実行できない。
+export type Card = 'F' | 'MR' | 'ML' | 'MB' | 'R' | 'L' | 'U' | 'J' | 'X2' | 'X3' | 'I1' | 'I2' | 'IN';
+export const CARDS: Card[] = ['F', 'MR', 'ML', 'MB', 'R', 'L', 'U', 'J', 'X2', 'X3', 'I1', 'I2', 'IN'];
 export const CARD_NAME: Record<Card, string> = {
   F: '前進',
   MR: '右へ進む',
@@ -22,12 +25,25 @@ export const CARD_NAME: Record<Card, string> = {
   J: 'ジャンプ',
   X2: '繰り返し×2',
   X3: '繰り返し×3',
+  I1: 'もし岩なら 次の1枚',
+  I2: 'もし岩なら 次の2枚',
+  IN: '無限ループ',
 };
 /** 向きを変えるカードの回る量（右回りに 90° 単位）。向きを変えないカードは 0 */
-export const TURN: Record<Card, number> = { F: 0, MR: 0, ML: 0, MB: 0, R: 1, L: 3, U: 2, J: 0, X2: 0, X3: 0 };
+export const TURN: Record<Card, number> = { F: 0, MR: 0, ML: 0, MB: 0, R: 1, L: 3, U: 2, J: 0, X2: 0, X3: 0, I1: 0, I2: 0, IN: 0 };
 /** 進むカードの進む向き（今の向きから右回りに 90° 単位）。進まないカードは -1 */
-export const STEP: Record<Card, number> = { F: 0, MR: 1, ML: 3, MB: 2, R: -1, L: -1, U: -1, J: 0, X2: -1, X3: -1 };
+export const STEP: Record<Card, number> = { F: 0, MR: 1, ML: 3, MB: 2, R: -1, L: -1, U: -1, J: 0, X2: -1, X3: -1, I1: -1, I2: -1, IN: -1 };
 export const isTurn = (c: Card): boolean => TURN[c] !== 0;
+/** if のカードが守る枚数（if でなければ 0） */
+export const ifCover = (c: Card): number => (c === 'I1' ? 1 : c === 'I2' ? 2 : 0);
+export const isIf = (c: Card): boolean => c === 'I1' || c === 'I2';
+export const isInf = (c: Card): boolean => c === 'IN';
+/** 目の前が岩か（盤の外は岩ではない。迷路は外周を岩で囲む） */
+export function rockAhead(L: Level, pos: number, d: number): boolean {
+  const r = Math.floor(pos / L.w) + DR[d]!;
+  const c = (pos % L.w) + DC[d]!;
+  return r >= 0 && r < L.h && c >= 0 && c < L.w && L.height[r * L.w + c]! < 0;
+}
 /**
  * pos から向き d へ card で進めるか。進めるなら行き先、だめなら -1。
  * 歩く（前進・右へ・左へ・後ろへ）は同じ高さか下りだけ。
@@ -85,9 +101,11 @@ export interface State {
   got: number;
 }
 
-export type StepKind = 'move' | 'jump' | 'turn' | 'bump' | 'loop';
+export type StepKind = 'move' | 'jump' | 'turn' | 'bump' | 'skip';
 export interface Step {
   card: Card;
+  /** 並びの何枚目のカードの動きか */
+  i: number;
   kind: StepKind;
   pos: number;
   dir: number;
@@ -134,20 +152,33 @@ export function handOf(L: Level, s: State): Card[] {
 export const isLoop = (c: Card): boolean => c === 'X2' || c === 'X3';
 export const loopTimes = (c: Card): number => (c === 'X3' ? 3 : 2);
 
-/** 並びをループで展開し、各命令が並びの何枚目から来たかを返す。ループは「それより前すべて」を合計 N 回にする。 */
-export function expandIdx(prog: readonly Card[]): number[] {
-  let out: number[] = [];
-  prog.forEach((c, i) => {
-    if (isLoop(c)) {
-      const base = out.slice();
-      for (let k = 1; k < loopTimes(c) && out.length < MAX_EXPANDED; k++) out = out.concat(base);
-      if (out.length > MAX_EXPANDED) out = out.slice(0, MAX_EXPANDED);
-    } else if (out.length < MAX_EXPANDED) out.push(i);
-  });
-  return out;
+/** 展開後の 1 命令。i は並びの何枚目か、g は if に守られている（目の前が岩のときだけ動く）か */
+export interface Op {
+  i: number;
+  g: boolean;
 }
 
-export const expand = (prog: readonly Card[]): Card[] => expandIdx(prog).map((i) => prog[i]!);
+/**
+ * 並びを展開する。ループは「それより前すべて」を合計 N 回（if の守りも一緒に写す）。
+ * if は次の N 枚（ループのカードも 1 枚と数える）を守る。IN（無限ループ）に当たったらそこで止め、inf = true。
+ */
+export function expandOps(prog: readonly Card[]): { ops: Op[]; inf: boolean } {
+  let ops: Op[] = [];
+  let cover = 0;
+  for (let i = 0; i < prog.length; i++) {
+    const c = prog[i]!;
+    const g = cover > 0;
+    cover = Math.max(ifCover(c), cover - 1);
+    if (isInf(c)) return { ops, inf: true };
+    if (isIf(c)) continue;
+    if (isLoop(c)) {
+      const base = ops.slice();
+      for (let k = 1; k < loopTimes(c) && ops.length < MAX_EXPANDED; k++) ops = ops.concat(base);
+      if (ops.length > MAX_EXPANDED) ops = ops.slice(0, MAX_EXPANDED);
+    } else if (ops.length < MAX_EXPANDED) ops.push({ i, g });
+  }
+  return { ops, inf: false };
+}
 
 /** 手札で並べられるか（枚数の範囲で） */
 export function canPlace(hand: readonly Card[], prog: readonly Card[]): boolean {
@@ -162,16 +193,21 @@ export function canPlace(hand: readonly Card[], prog: readonly Card[]): boolean 
   return true;
 }
 
-/** 1 回実行する。空腹度 0 のときは null。 */
+/**
+ * 1 回実行する。体力 0 のとき、または止まらない並び（無限ループで家に着けないまま同じ状態に戻る）のとき null。
+ * 無限ループは家に着いた瞬間に止まる。
+ */
 export function run(L: Level, s: State, prog: readonly Card[], trace?: Step[]): State | null {
   if (s.hunger <= 0) return null;
   let { pos, dir, got } = s;
   let hunger = s.hunger - 1;
-  const cmds = expand(prog);
-  for (const card of cmds) {
+  const { ops, inf } = expandOps(prog);
+  const doOp = (op: Op): void => {
+    const card = prog[op.i]!;
     let kind: StepKind;
     let pick = -1;
-    if (isTurn(card)) {
+    if (op.g && !rockAhead(L, pos, dir)) kind = 'skip';
+    else if (isTurn(card)) {
       dir = (dir + TURN[card]) & 3;
       kind = 'turn';
     } else {
@@ -187,9 +223,23 @@ export function run(L: Level, s: State, prog: readonly Card[], trace?: Step[]): 
         }
       } else kind = 'bump';
     }
-    trace?.push({ card, kind, pos, dir, pick, hunger });
+    trace?.push({ card, i: op.i, kind, pos, dir, pick, hunger });
+  };
+  if (!inf) {
+    for (const op of ops) doOp(op);
+    return { pos, dir, hunger, got };
   }
-  return { pos, dir, hunger, got };
+  if (ops.length === 0) return null;
+  const seen = new Set<number>();
+  for (;;) {
+    const k = (got * 4 + dir) * 256 + pos;
+    if (seen.has(k)) return null;
+    seen.add(k);
+    for (const op of ops) {
+      doOp(op);
+      if (pos === L.home) return { pos, dir, hunger, got };
+    }
+  }
 }
 
 export const isClear = (L: Level, s: State): boolean => s.pos === L.home;
