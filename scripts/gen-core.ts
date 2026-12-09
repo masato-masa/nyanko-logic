@@ -2,11 +2,11 @@
 // 1. 盤（岩・高さ）と猫の位置を置き、手札で「わざと解く並び」を実行回数ぶん決めて動かす。行き着いた所を家にする（解の骨格から逆算）。
 // 2. ソルバーで条件を確かめる: 最少の実行回数 = 空腹度（余裕なし）、手札のどの 1 枚を抜いても解けない、盤面の物はどれも要る、帯の手筋が要る。
 // 3. 岩と高さを山登りで動かし、「でたらめに並べて解ける確率」を下げる（＝工夫が要る）。最後に、外しても難しさが変わらない岩を外す。
-import { type Card, type Item, type LevelDef, DC, DR, STEP, TURN, compile, expandOps, initialState, isInf, isIf, isLoop, isTurn, run } from '../src/engine.ts';
+import { type Card, type Item, type LevelDef, DC, DR, STEP, TURN, compile, expandOps, initialState, isCheck, isInf, isTurn, run } from '../src/engine.ts';
 import { NO, type SolveOpts, programsOf, solve } from '../src/solver.ts';
 import { mulberry32 } from '../src/rng.ts';
 
-export type Need = 'pick' | 'fish' | 'jump' | 'loop' | 'side' | 'inf' | 'if';
+export type Need = 'pick' | 'fish' | 'jump' | 'loop' | 'side' | 'inf' | 'check';
 export interface Band {
   name: string;
   /** 使うカードの合計枚数（最初の手札 + 盤のカード）→ 面の数 */
@@ -35,9 +35,11 @@ export interface Band {
    * border: 外周を岩で囲む（迷路）。rock: 決まらなかったマスを岩にする確率（迷路は 1）。open: 前に進めるマスが床になる確率。
    */
   grow?: { border: boolean; rock: number; open: number };
+  /** ∞ の扱い（2026-12-09）: 'need' ∞ が要る / 'no' ∞ なしでも解ける（最少の実行回数は変わらない）/ 省略 どちらでもよい */
+  inf?: 'need' | 'no';
 }
 
-/** 合計 total 枚になる手札と盤のカードを作る。くりかえしは 2 枚まで（7 枚以上は 1 枚）、×3 は 1 枚まで、曲がりは 3 枚まで。 */
+/** 合計 total 枚になる手札と盤のカードを作る。ループは 5 枚までなら 2 枚・6 枚以上は 1 枚、チェックは 2 枚、曲がりは 3 枚まで。 */
 export function dealCards(band: Band, total: number, rng: () => number): { hand: Card[]; pickups: Card[] } | null {
   const np = randInt(rng, band.pickN[0], Math.min(band.pickN[1], total - 2));
   if (np < band.pickN[0]) return null;
@@ -46,13 +48,11 @@ export function dealCards(band: Band, total: number, rng: () => number): { hand:
   const all = (): Card[] => [...hand, ...pickups];
   const ok = (c: Card): boolean => {
     const xs = [...all(), c];
-    if (xs.filter(isInf).length > 1 || xs.filter(isIf).length > 2) return false;
-    const loops = xs.filter(isLoop).length;
-    // 7 枚以上でくりかえし 2 枚は並びの数が 10 倍近くに増えて探索が重いので 1 枚まで
-    // カードの種類は 5 種まで（種類が増えるほど並べ方が増えて読みが重い。6 枚で 4 種 522 通り → 6 種 1956 通り）
+    // ループ（LP）は 5 枚までなら 2 枚、6 枚以上は 1 枚まで（並びの数が約 3 倍ずつ増え、生成が回らない）。チェックは 2 枚まで。
+    // カードの種類は 5 種まで（種類が増えるほど並べ方が増えて読みが重い）
     return (
-      loops <= (total >= 7 ? 1 : 2) &&
-      xs.filter((x) => x === 'X3').length <= 1 &&
+      xs.filter((x) => x === 'LP').length <= (total >= 6 ? 1 : 2) &&
+      xs.filter(isCheck).length <= 2 &&
       xs.filter(isTurn).length <= 3 &&
       new Set(xs).size <= 5
     );
@@ -114,11 +114,14 @@ export function evaluate(def: LevelDef, band: Band, full = true): Cand | null {
   if (def.items.some((i) => i.kind === 'card')) needs.push('pick');
   if (fishN > 0) needs.push('fish');
   if (def.hand.includes('J') || def.items.some((i) => i.card === 'J')) needs.push('jump');
-  if (def.hand.some(isLoop) || def.items.some((i) => i.card && isLoop(i.card))) needs.push('loop');
+  if (def.hand.includes('LP') || def.items.some((i) => i.card === 'LP')) needs.push('loop');
   const SIDE = ['U', 'MR', 'ML', 'MB'];
   if (def.hand.some((c) => SIDE.includes(c)) || def.items.some((i) => i.card && SIDE.includes(i.card))) needs.push('side');
-  if (def.hand.some(isInf)) needs.push('inf');
-  if (def.hand.some(isIf)) needs.push('if');
+  if (def.hand.includes('CK')) needs.push('check');
+  // ∞ が要るか（∞ を禁じて解けなければ要る）。ループの数・回数の選び方は ∞ に関わる
+  const needInf = no({ allow: NO.inf });
+  if (needInf) needs.push('inf');
+  if (band.inf === 'no' && needInf) return null;
   for (const n of band.need) if (!needs.includes(n)) return null;
   if (band.needAny && needs.filter((n) => band.needAny!.from.includes(n)).length < band.needAny.n) return null;
   cand.needs = needs;
@@ -174,7 +177,7 @@ function skeleton(band: Band, total: number, rng: () => number): LevelDef | null
   let pendingFish = fishN;
   for (let k = 0; k < runs; k++) {
     const cur = [...hand, ...def.items.filter((it, i) => it.kind === 'card' && s.got & (1 << i)).map((it) => it.card!)];
-    const progs = programsOf(cur).filter((p) => p.length >= Math.min(2, cur.length));
+    const progs = programsOf(cur).filter((p) => p.length >= Math.min(2, cur.length) && !p.some(isInf)); // ∞ の並びは骨格の途中では使わない（止まらないことがある）
     const prog = pick(rng, progs);
     const trace: import('../src/engine.ts').Step[] = [];
     const n = run(L, s, prog, trace)!;
@@ -250,22 +253,22 @@ function skeletonGrow(band: Band, total: number, rng: () => number): LevelDef | 
     const prog = pick(rng, best);
     const { ops, inf } = expandOps(prog);
     const seq: number[] = [];
-    const step = (op: { i: number; g: boolean }): void => {
+    // 前進で進めない所（盤の端・岩）が障害物。決まっていないマスはここで岩か床かを決める
+    const blocked = (to: number): boolean => to < 0 || res(to) !== 0;
+    const doOp = (op: { i: number; n: number }): number => {
       const card = prog[op.i]!;
-      if (op.g) {
-        const f = nb(pos, dir);
-        if (!(f >= 0 && res(f) === -1)) return;
-      }
+      if (isCheck(card)) return blocked(nb(pos, dir)) ? 0 : op.n;
       if (isTurn(card)) dir = (dir + TURN[card]) & 3;
       else {
         const to = nb(pos, (dir + STEP[card]) & 3);
-        if (to >= 0 && card !== 'J' && res(to) === 0) {
+        if (card !== 'J' && !blocked(to)) {
           pos = to;
           if (!seq.includes(pos)) seq.push(pos);
         }
       }
+      return 0;
     };
-    if (!inf) for (const op of ops) step(op);
+    if (!inf) for (let j = 0; j < ops.length; j++) j += doOp(ops[j]!);
     else {
       if (!ops.length) return null;
       const seen = new Set<number>();
@@ -273,7 +276,7 @@ function skeletonGrow(band: Band, total: number, rng: () => number): LevelDef | 
         const key = dir * 4096 + pos;
         if (seen.has(key)) break;
         seen.add(key);
-        for (const op of ops) step(op);
+        for (let j = 0; j < ops.length; j++) j += doOp(ops[j]!);
       }
       // 通ったマスのうち、後半のどれかを家にする
       const cand = seq.filter((p) => p !== ends[0] && !ends.includes(p));

@@ -132,8 +132,8 @@
   line-height: 1;
 }
 .k-J { border-color: #e08a3c; color: #b4621c; box-shadow: 0 2px 0 #c97326; }
-.k-I1, .k-I2 { border-color: #d9667e; color: #b13c58; box-shadow: 0 2px 0 #c24f6b; }
-.k-X2, .k-X3, .k-IN { border-color: #3fa98a; color: #217a60; box-shadow: 0 2px 0 #2f8f73; }
+.k-CK { border-color: #d9667e; color: #b13c58; box-shadow: 0 2px 0 #c24f6b; }
+.k-LP, .k-X2, .k-X3, .k-IN { border-color: #3fa98a; color: #217a60; box-shadow: 0 2px 0 #2f8f73; }
 /* 向きを変えるカードは青、進むカードは紫（前進・右へ・左へ・後ろへ） */
 .k-R, .k-L, .k-U { border-color: #5b9bd5; color: #2f6aa3; box-shadow: 0 2px 0 #4682bb; }
 .hcard.used .card-face {

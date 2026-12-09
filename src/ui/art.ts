@@ -81,19 +81,18 @@ export function cardIcon(c: Card): string {
       return S('<path d="M17 20 V12 a4 4 0 0 0 -4 -4 H6"/><path d="M10 4 L6 8 L10 12"/>');
     case 'J':
       return S('<path d="M4 19 Q12 -2 20 19"/><path d="M15 16 L20 19 L21 13.5"/>');
+    // ループ（回数は ×2・×3・∞ から選ぶ。絵は同じで、回数は下の文字で見せる）
+    case 'LP':
     case 'X2':
     case 'X3':
-      return S('<path d="M18 9 a7 7 0 1 0 1.5 6"/><path d="M19 3.5 V9 H13.5"/>');
-    // if: 目の前の岩（ごつごつした石）。「次の 1 枚・2 枚」は下の小さな数字
-    case 'I1':
-    case 'I2':
-      return S('<path d="M4 18 L6 9 L11 5 L18 7 L20 14 L16 19 Z"/><path d="M9 12 L13 14"/>');
-    // 無限ループ: ∞
     case 'IN':
-      return S('<path d="M12 12 C9.5 7 3 7 3 12 C3 17 9.5 17 12 12 C14.5 7 21 7 21 12 C21 17 14.5 17 12 12 Z"/>');
+      return S('<path d="M18 9 a7 7 0 1 0 1.5 6"/><path d="M19 3.5 V9 H13.5"/>');
+    // チェック: チェックマーク
+    case 'CK':
+      return S('<path d="M4.5 12.5 L10 18 L19.5 6.5"/>');
   }
 }
-export const cardLabel = (c: Card): string => (c === 'X2' ? '×2' : c === 'X3' ? '×3' : c === 'I1' ? '次1枚' : c === 'I2' ? '次2枚' : '');
+export const cardLabel = (c: Card): string => (c === 'X2' ? '×2' : c === 'X3' ? '×3' : c === 'IN' ? '∞' : c === 'LP' ? '×N' : '');
 /** カード 1 枚の HTML（手札・並び・ヘルプで共通） */
 export const cardHtml = (c: Card, extra = ''): string =>
   `<span class="card-face k-${c}${extra}"><span class="card-ico">${cardIcon(c)}</span>${cardLabel(c) ? `<span class="card-n">${cardLabel(c)}</span>` : ''}</span>`;

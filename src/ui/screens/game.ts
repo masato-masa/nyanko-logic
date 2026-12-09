@@ -1,4 +1,4 @@
-import { type Card, type Level, type State, type Step, CARD_NAME, compile, handOf, initialState, isClear, run } from '../../engine.ts';
+import { type Card, type Level, type State, type Step, CARD_NAME, compile, handOf, initialState, isClear, isInf, isLoop, run } from '../../engine.ts';
 import { ALL_LEVELS, getLevel, nextLevelId } from '../../levels.ts';
 import { type Node, nextProgram, solve } from '../../solver.ts';
 import { cardHtml, cardItemArt, catArt, fishArt, homeArt, loadArt, rockArt } from '../art.ts';
@@ -61,17 +61,24 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     hints = saved.h;
   }
   const hand = (): Card[] => handOf(L, cur);
+  /** ループのカード（手札の何枚目か）に選んだ回数。×2・×3・∞ */
+  const loopSel = new Map<number, Card>();
+  /** 並べたカードの、実際の形（ループは選んだ回数の X2・X3・IN） */
+  const shown = (i: number): Card => (hand()[i] === 'LP' ? (loopSel.get(i) ?? 'X2') : hand()[i]!);
   /** 列の並び（カード） */
-  const prog = (): Card[] => row.map((i) => hand()[i]!);
+  const prog = (): Card[] => row.map(shown);
   const restoreRow = (p: Card[]): void => {
     const h = hand();
     const used = new Set<number>();
     row = [];
+    loopSel.clear();
     for (const c of p) {
-      const i = h.findIndex((x, k) => x === c && !used.has(k));
+      const want: Card = isLoop(c) ? 'LP' : c;
+      const i = h.findIndex((x, k) => x === want && !used.has(k));
       if (i < 0) continue;
       used.add(i);
       row.push(i);
+      if (isLoop(c)) loopSel.set(i, c);
     }
   };
   if (hist.length) restoreRow(hist.at(-1)!.prog);
@@ -218,7 +225,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     for (let k = 0; k < slots; k++) {
       const i = row[k];
       if (i === undefined) ph += `<span class="slot empty" role="listitem"></span>`;
-      else ph += `<button class="slot card${k === active ? ' on' : ''}" type="button" data-k="${k}" aria-label="${CARD_NAME[h[i]!]}（はずす）">${cardHtml(h[i]!)}</button>`;
+      else ph += `<button class="slot card${k === active ? ' on' : ''}" type="button" data-k="${k}" aria-label="${CARD_NAME[shown(i)]}（${h[i] === 'LP' ? '押すと回数が変わる' : 'はずす'}）">${cardHtml(shown(i))}</button>`;
     }
     progEl.innerHTML = ph;
     progEl.style.setProperty('--n', String(slots));
@@ -267,8 +274,8 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       const st = trace[i]!;
       drawDeck(st.i);
       placeCat(st.pos, st.dir, true);
-      if (st.kind === 'skip') {
-        // if の条件が合わず、動かなかった
+      if (st.kind === 'check') {
+        // チェックは動かない（条件が合わなければ、後ろの命令は飛ばされる）
       } else if (st.kind === 'bump') {
         bounce('bump');
         sfx.bump();
@@ -289,7 +296,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       cur = { ...cur, hunger: st.hunger };
       drawStatus();
       i++;
-      later(tick, st.kind === 'skip' ? ms * 0.4 : ms);
+      later(tick, st.kind === 'check' ? ms * 0.4 : ms);
     };
     later(tick, 120);
   };
@@ -388,13 +395,14 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     const hc = el.closest<HTMLElement>('.hcard');
     if (hc && !hc.hasAttribute('disabled')) {
       const i = Number(hc.dataset.i);
-      // 無限ループの後ろには置けない（そこから先は動かないため）
-      if (row.some((k) => hand()[k] === 'IN')) {
-        toast('無限ループは列の最後に置きます');
+      // ∞ の後ろには置けない（そこから先は動かないため）
+      if (row.some((k) => isInf(shown(k)))) {
+        toast('∞ のループは列の最後に置きます');
         return;
       }
       if (!row.includes(i) && row.length < hand().length) {
         row.push(i);
+        if (hand()[i] === 'LP') loopSel.set(i, 'X2');
         fresh.delete(i);
         sfx.step();
         drawDeck();
@@ -404,7 +412,23 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     }
     const sl = el.closest<HTMLElement>('.slot.card');
     if (sl) {
-      row.splice(Number(sl.dataset.k), 1);
+      const k = Number(sl.dataset.k);
+      const hi = row[k]!;
+      // ループは押すたびに ×2 → ×3 → ∞ → 外す
+      if (hand()[hi] === 'LP' && loopSel.get(hi) !== 'IN') {
+        const nx: Card = loopSel.get(hi) === 'X3' ? 'IN' : 'X3';
+        if (nx === 'IN' && k !== row.length - 1) {
+          toast('∞ のループは列の最後に置きます');
+          return;
+        }
+        loopSel.set(hi, nx);
+        sfx.step();
+        drawDeck();
+        drawStatus();
+        return;
+      }
+      loopSel.delete(hi);
+      row.splice(k, 1);
       sfx.back();
       drawDeck();
       drawStatus();

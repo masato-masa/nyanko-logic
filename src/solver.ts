@@ -1,26 +1,33 @@
 // 全探索。実行のたびに「空腹度 + 残りの魚」が 1 ずつ減るので、状態のつながりに輪はできない。
-import { type Card, type Level, type State, MAX_EXPANDED, STEP, TURN, handOf, ifCover, isClear, isInf, isIf, isLoop, isTurn, key, loopTimes, rockAhead, run, target } from './engine.ts';
+import { type Card, type Level, type State, LOOP_CHOICES, MAX_EXPANDED, STEP, TURN, handOf, isCheck, isClear, isInf, isLoop, isTurn, key, loopTimes, obstacleAhead, run, target } from './engine.ts';
 
 const progCache = new Map<string, Card[][]>();
 
-/** 手札から作れる並び（同じ並びは 1 つに数える）。長さ 1〜手札の枚数。 */
+/** 手札の札の種類ごとに、並びに置ける形（ループは回数を選んだ ×2・×3・∞ の 3 通り）を数える */
+function kindsOf(hand: readonly Card[]): { forms: Card[]; stock: number }[] {
+  return [...new Set(hand)].sort().map((c) => ({ forms: c === 'LP' ? LOOP_CHOICES : [c], stock: hand.filter((x) => x === c).length }));
+}
+
+/** 手札から作れる並び（同じ並びは 1 つに数える）。長さ 1〜手札の枚数。∞ の後ろには置かない。 */
 export function programsOf(hand: readonly Card[]): Card[][] {
   const k = [...hand].sort().join(',');
   const hit = progCache.get(k);
   if (hit) return hit;
-  const kinds = [...new Set(hand)].sort();
-  const left = kinds.map((c) => hand.filter((x) => x === c).length);
+  const kinds = kindsOf(hand);
+  const left = kinds.map((x) => x.stock);
   const out: Card[][] = [];
   const cur: Card[] = [];
   const rec = (): void => {
     if (cur.length > 0) out.push(cur.slice());
-    if (cur.length > 0 && isInf(cur[cur.length - 1]!)) return; // 無限ループの後ろには置かない
+    if (cur.length > 0 && isInf(cur[cur.length - 1]!)) return;
     for (let i = 0; i < kinds.length; i++) {
       if (left[i] === 0) continue;
       left[i]!--;
-      cur.push(kinds[i]!);
-      rec();
-      cur.pop();
+      for (const f of kinds[i]!.forms) {
+        cur.push(f);
+        rec();
+        cur.pop();
+      }
       left[i]!++;
     }
   };
@@ -56,14 +63,17 @@ export interface Solved {
 
 // ---- 並びを全部試す（前から 1 枚ずつ足す木をたどる。共通の頭は 1 回しか動かさない） ----
 const BUF: Card[] = new Array(MAX_EXPANDED);
-/** BUF の命令が if に守られているか（目の前が岩のときだけ動く） */
-const BUFG: boolean[] = new Array(MAX_EXPANDED);
+/** チェックの命令が守る命令の数（ループで閉じたあとの値。開いている間は -1） */
+const BUFN: number[] = new Array(MAX_EXPANDED).fill(0);
 let sPos = 0, sDir = 0, sGot = 0, sHun = 0, sBump = false;
-/** BUF[from..to) の命令を、今の (sPos, sDir, sGot, sHun) から動かす */
-function exec(L: Level, from: number, to: number): void {
+/** BUF[from..to) の命令を、今の (sPos, sDir, sGot, sHun) から動かす。stopHome なら家に着いた瞬間に true を返す */
+function exec(L: Level, from: number, to: number, stopHome = false): boolean {
   for (let i = from; i < to; i++) {
-    if (BUFG[i] && !rockAhead(L, sPos, sDir)) continue;
     const card = BUF[i]!;
+    if (isCheck(card)) {
+      if (!obstacleAhead(L, sPos, sDir)) i += BUFN[i]!;
+      continue;
+    }
     const t = TURN[card];
     if (t) sDir = (sDir + t) & 3;
     else {
@@ -75,12 +85,14 @@ function exec(L: Level, from: number, to: number): void {
           sGot |= 1 << it;
           if (L.def.items[it]!.kind === 'fish') sHun++;
         }
+        if (stopHome && sPos === L.home) return true;
       } else sBump = true;
     }
   }
+  return false;
 }
 
-/** 無限ループ: BUF[0..len) を家に着くまで繰り返す。着けるなら true（結果は sPos…）、止まらないなら false */
+/** ∞: BUF[0..len) を家に着くまで繰り返す。着けるなら true（結果は sPos…）、止まらないなら false */
 function execInf(L: Level, len: number, pos: number, dir: number, got: number, hun: number): boolean {
   if (len === 0) return false;
   const seen = new Set<number>();
@@ -89,59 +101,69 @@ function execInf(L: Level, len: number, pos: number, dir: number, got: number, h
     const k = (sGot * 4 + sDir) * 256 + sPos;
     if (seen.has(k)) return false;
     seen.add(k);
-    for (let i = 0; i < len; i++) {
-      exec(L, i, i + 1);
-      if (sPos === L.home) return true;
-    }
+    if (exec(L, 0, len, true)) return true;
   }
 }
 
 /** 手札で作れる並びを全部（同じ並びは 1 回）実行し、結果を cb に渡す。run() と同じ結果になる。 */
 export function forEachRun(L: Level, s: State, hand: readonly Card[], cb: (prog: readonly Card[], n: State, bumped: boolean) => void): void {
   if (s.hunger <= 0) return;
-  const kinds = [...new Set(hand)].sort();
-  const left = kinds.map((c) => hand.filter((x) => x === c).length);
+  const kinds = kindsOf(hand);
+  const left = kinds.map((x) => x.stock);
   const prog: Card[] = [];
-  // cover: 次のカードがあと何枚 if に守られるか
-  const rec = (len: number, pos: number, dir: number, got: number, hun: number, bump: boolean, cover: number): void => {
+  // open: まだ閉じていないチェック（BUF の位置）。skip: 条件が合わず、次のループまで飛ばしている
+  const rec = (len: number, pos: number, dir: number, got: number, hun: number, bump: boolean, open: number[], skip: boolean): void => {
     for (let i = 0; i < kinds.length; i++) {
       if (left[i] === 0) continue;
-      const c = kinds[i]!;
       left[i]!--;
-      prog.push(c);
-      const guarded = cover > 0;
-      const cover2 = Math.max(ifCover(c), cover - 1);
-      if (isInf(c)) {
-        if (execInf(L, len, s.pos, s.dir, s.got, s.hunger - 1)) cb(prog, { pos: sPos, dir: sDir, hunger: sHun, got: sGot }, false);
-        prog.pop();
-        left[i]!++;
-        continue;
-      }
-      sPos = pos; sDir = dir; sGot = got; sHun = hun; sBump = bump;
-      let nlen = len;
-      if (isIf(c)) {
-        // 動かない
-      } else if (isLoop(c)) {
-        const times = loopTimes(c);
-        for (let k = 1; k < times && nlen < MAX_EXPANDED; k++)
-          for (let j = 0; j < len && nlen < MAX_EXPANDED; j++) {
-            BUFG[nlen] = BUFG[j]!;
-            BUF[nlen++] = BUF[j]!;
+      for (const c of kinds[i]!.forms) {
+        prog.push(c);
+        sPos = pos; sDir = dir; sGot = got; sHun = hun; sBump = bump;
+        if (isLoop(c)) {
+          // ループが来たら開いているチェックを閉じ、前の命令全部を写す
+          for (const k of open) BUFN[k] = len - k - 1;
+          if (isInf(c)) {
+            if (execInf(L, len, s.pos, s.dir, s.got, s.hunger - 1)) cb(prog, { pos: sPos, dir: sDir, hunger: sHun, got: sGot }, false);
+          } else {
+            let nlen = len;
+            const times = loopTimes(c);
+            for (let k = 1; k < times && nlen < MAX_EXPANDED; k++)
+              for (let j = 0; j < len && nlen < MAX_EXPANDED; j++) {
+                BUFN[nlen] = BUFN[j]!;
+                BUF[nlen++] = BUF[j]!;
+              }
+            exec(L, len, nlen);
+            const p2 = sPos, d2 = sDir, g2 = sGot, h2 = sHun, b2 = sBump;
+            cb(prog, { pos: p2, dir: d2, hunger: h2, got: g2 }, b2);
+            rec(nlen, p2, d2, g2, h2, b2, [], false);
           }
-        exec(L, len, nlen);
-      } else if (len < MAX_EXPANDED) {
-        BUFG[nlen] = guarded;
-        BUF[nlen++] = c;
-        exec(L, len, nlen);
+          for (const k of open) BUFN[k] = -1;
+        } else {
+          let nlen = len;
+          let open2 = open;
+          let skip2 = skip;
+          if (len < MAX_EXPANDED) {
+            BUF[nlen] = c;
+            if (isCheck(c)) {
+              BUFN[nlen] = -1;
+              open2 = [...open, nlen];
+              nlen++;
+              if (!skip && !obstacleAhead(L, sPos, sDir)) skip2 = true;
+            } else {
+              nlen++;
+              if (!skip) exec(L, len, nlen);
+            }
+          }
+          const p2 = sPos, d2 = sDir, g2 = sGot, h2 = sHun, b2 = sBump;
+          cb(prog, { pos: p2, dir: d2, hunger: h2, got: g2 }, b2);
+          rec(nlen, p2, d2, g2, h2, b2, open2, skip2);
+        }
+        prog.pop();
       }
-      const p2 = sPos, d2 = sDir, g2 = sGot, h2 = sHun, b2 = sBump;
-      cb(prog, { pos: p2, dir: d2, hunger: h2, got: g2 }, b2);
-      rec(nlen, p2, d2, g2, h2, b2, cover2);
-      prog.pop();
       left[i]!++;
     }
   };
-  rec(0, s.pos, s.dir, s.got, s.hunger - 1, false, 0);
+  rec(0, s.pos, s.dir, s.got, s.hunger - 1, false, [], false);
 }
 
 export function solve(L: Level, s0: State, opts: SolveOpts = {}): Solved {
@@ -230,10 +252,10 @@ export const NO = {
     const i = prog.findIndex(isLoop);
     return i < 0 || !prog.slice(0, i).some(isTurn);
   },
-  /** 無限ループを使う */
+  /** ∞ を使う */
   inf: (prog: readonly Card[]): boolean => !prog.some(isInf),
-  /** if を使う */
-  if: (prog: readonly Card[]): boolean => !prog.some(isIf),
+  /** チェックを使う */
+  check: (prog: readonly Card[]): boolean => !prog.some(isCheck),
   /** 曲がりから始める回 */
   turnFirst: (prog: readonly Card[]): boolean => !isTurn(prog[0]!),
 };

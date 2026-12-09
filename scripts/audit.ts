@@ -1,6 +1,6 @@
-// 全面の検算（2026-12-09: if・無限ループを足した）。engine.ts / solver.ts を読まずに、仕様のルールだけから書いた別実装（実装 B）で幅優先に探す。
+// 全面の検算（2026-12-09: ループは 1 種類（回数を選ぶ、∞ あり）、チェック（目の前が障害物のとき後ろを実行）に変えた）。engine.ts / solver.ts を読まずに、仕様のルールだけから書いた別実装（実装 B）で幅優先に探す。
 // 確かめること: 最少の実行回数 = 空腹度 + 魚の数、手札のどの 1 枚を抜いても解けない、盤の物はどれも要る、段差は 1 段まで、ID が 1〜N の連番。
-// 実装 A（solver.ts）との違い: if の守りは「if のカードごとに守る位置の集合」で作る／無限ループの「止まらない」は状態の回数の上限で見る。
+// 実装 A（solver.ts）との違い: 並びを命令の列に展開せず、ループは「前の並び全体をもう一度読む」再帰で、チェックは「次のループまで飛ばす」で動かす／∞ の「止まらない」は状態の回数の上限で見る。
 import { readFileSync } from 'node:fs';
 
 type C = string;
@@ -9,7 +9,10 @@ const file = process.argv[2] ?? '../src/levels.json';
 const levels = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as Def[];
 
 const permCache = new Map<string, C[][]>();
-/** 手札から作れる並び（長さ 1〜手札の枚数、同じ並びは 1 つ）。無限ループ（IN）の後ろには何も置かない */
+/**
+ * 手札から作れる並び（長さ 1〜手札の枚数、同じ並びは 1 つ）。ループ札（LP）は置くとき回数を選ぶので、×2・×3・∞ の 3 通りに分ける。
+ * ∞ の後ろには何も置かない。
+ */
 function perms(hand: C[]): C[][] {
   const k = [...hand].sort().join(' ');
   const hit = permCache.get(k);
@@ -23,9 +26,11 @@ function perms(hand: C[]): C[][] {
     for (const [c, n] of count) {
       if (!n) continue;
       count.set(c, n - 1);
-      cur.push(c);
-      go(cur);
-      cur.pop();
+      for (const f of c === 'LP' ? ['X2', 'X3', 'IN'] : [c]) {
+        cur.push(f);
+        go(cur);
+        cur.pop();
+      }
       count.set(c, n);
     }
   };
@@ -34,35 +39,10 @@ function perms(hand: C[]): C[][] {
   return out;
 }
 
-interface Op { card: C; guarded: boolean }
-/** 並びを命令の列にする。if は次の N 枚（ループのカードも 1 枚と数える）を「目の前が岩のときだけ」にする。ループは「それより前すべて」の繰り返し。 */
-function toOps(p: C[]): { ops: Op[]; inf: boolean } {
-  const covered = new Set<number>();
-  p.forEach((c, j) => {
-    const n = c === 'I1' ? 1 : c === 'I2' ? 2 : 0;
-    for (let q = 1; q <= n; q++) covered.add(j + q);
-  });
-  let ops: Op[] = [];
-  for (let j = 0; j < p.length; j++) {
-    const c = p[j]!;
-    if (c === 'IN') return { ops, inf: true };
-    if (c === 'I1' || c === 'I2') continue;
-    if (c === 'X2' || c === 'X3') {
-      const n = c === 'X2' ? 2 : 3;
-      const b = ops;
-      ops = [];
-      for (let i = 0; i < n; i++) ops = ops.concat(b);
-      ops = ops.slice(0, 64);
-    } else if (ops.length < 64) ops.push({ card: c, guarded: covered.has(j) });
-  }
-  return { ops, inf: false };
-}
-
 function minRuns(d: Def): number {
   const H = d.tiles.length;
   const W = d.tiles[0]!.length;
   const ht = (r: number, c: number): number => (r < 0 || c < 0 || r >= H || c >= W || d.tiles[r]![c] === '#' ? -1 : Number(d.tiles[r]![c]));
-  const isRock = (r: number, c: number): boolean => r >= 0 && c >= 0 && r < H && c < W && d.tiles[r]![c] === '#';
   const mv = [[-1, 0], [0, 1], [1, 0], [0, -1]];
   const iterCap = 4 * H * W * (1 << d.items.length) + 2;
   type S = { r: number; c: number; d: number; hu: number; got: number[] };
@@ -74,16 +54,18 @@ function minRuns(d: Def): number {
       if (s.hu < 1) continue;
       const hand = [...d.hand, ...s.got.filter((i) => d.items[i]!.kind === 'card').map((i) => d.items[i]!.card!)];
       for (const p of perms(hand)) {
-        const { ops, inf } = toOps(p);
         let { r, c, d: dir, hu } = s;
         hu -= 1;
         const got = s.got.slice();
-        const doOp = (op: Op): void => {
-          const x = op.card;
-          if (op.guarded) {
-            const m = mv[dir]!;
-            if (!isRock(r + m[0]!, c + m[1]!)) return;
-          }
+        let arrived = false;
+        /** 前進で進めるか（同じ高さか下り。岩・盤の外・上りの段差は進めない） */
+        const canWalk = (side: number): boolean => {
+          const m = mv[(dir + side) % 4]!;
+          const t = ht(r + m[0]!, c + m[1]!);
+          return t >= 0 && t <= ht(r, c);
+        };
+        /** カード 1 枚の動き（チェック・ループ以外）。家に着いたら arrived */
+        const act = (x: C): void => {
           if (x === 'R') dir = (dir + 1) % 4;
           else if (x === 'L') dir = (dir + 3) % 4;
           else if (x === 'U') dir = (dir + 2) % 4;
@@ -94,9 +76,8 @@ function minRuns(d: Def): number {
             const nr = r + m[0]!;
             const nc = c + m[1]!;
             const t = ht(nr, nc);
-            const here = ht(r, c);
             // ジャンプはちょうど 1 段上のときだけ。歩くのは同じ高さか下り
-            const ok = x === 'J' ? t === here + 1 : t >= 0 && t <= here;
+            const ok = x === 'J' ? t === ht(r, c) + 1 : canWalk(side);
             if (ok) {
               r = nr;
               c = nc;
@@ -105,26 +86,45 @@ function minRuns(d: Def): number {
                 got.push(ii);
                 if (d.items[ii]!.kind === 'fish') hu++;
               }
+              if (r === d.home[0] && c === d.home[1]) arrived = true;
             }
           }
         };
-        const atHome = (): boolean => r === d.home[0] && c === d.home[1];
-        if (inf) {
-          // 無限ループ: 家に着いた瞬間に止まる。状態の数より多く回しても着かなければ止まらない（その並びは動かせない）
-          let arrived = false;
-          for (let it = 0; it < iterCap && !arrived && ops.length > 0; it++)
-            for (const op of ops) {
-              doOp(op);
-              if (atHome()) {
-                arrived = true;
-                break;
+        /**
+         * 並び cards を頭から動かす（実装 A のように命令の列にはせず、そのまま読む）。
+         * チェックは、目の前が障害物でなければ、次のループのカードの手前まで飛ばす（ループで繰り返すときは、前の並び全体をもう一度読む）。
+         * stopHome が真なら、家に着いた瞬間にやめる。
+         */
+        const exec = (cards: C[], stopHome: boolean): void => {
+          let skipping = false;
+          for (let j = 0; j < cards.length; j++) {
+            const x = cards[j]!;
+            if (x === 'X2' || x === 'X3') {
+              const n = x === 'X2' ? 2 : 3;
+              for (let q = 1; q < n; q++) {
+                exec(cards.slice(0, j), stopHome);
+                if (stopHome && arrived) return;
               }
+              skipping = false;
+            } else if (skipping) continue;
+            else if (x === 'CK') {
+              if (!canWalk(0)) continue; // 障害物がある → 後ろを実行
+              skipping = true; // 障害物がない → 後ろを飛ばす
+            } else {
+              act(x);
+              if (stopHome && arrived) return;
             }
+          }
+        };
+        if (p[p.length - 1] === 'IN') {
+          // ∞: 前の並び全体を、家に着くまで繰り返す。状態の数より多く回しても着かなければ止まらない（その並びは動かせない）
+          const body = p.slice(0, -1);
+          for (let it = 0; it < iterCap && !arrived && body.length > 0; it++) exec(body, true);
           if (!arrived) continue;
           return runs;
         }
-        for (const op of ops) doOp(op);
-        if (atHome()) return runs;
+        exec(p, false);
+        if (r === d.home[0] && c === d.home[1]) return runs;
         const k = [r, c, dir, hu, got.sort().join('.')].join(',');
         if (seen.has(k)) continue;
         seen.add(k);
