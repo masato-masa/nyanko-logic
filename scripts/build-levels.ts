@@ -87,13 +87,13 @@ if (!isMainThread) {
         return c.routes <= 4;
       })
       .sort((a, b) => a.score - b.score);
-    const fixed = (band.fixed ?? []).filter((d) => (quotaOf(band)[d.hand.length + d.items.filter((i) => i.kind === 'card').length] ?? 0) > 0).map((d) => {
+    const fixed = (band.fixed ?? []).filter((d) => (quotaOf(band)[d.hand.length + d.items.length] ?? 0) > 0).map((d) => {
       const e = evaluate(d, { ...band, need: [], needAny: undefined });
       if (!e) throw new Error(`手で作った面が条件を満たさない: ${band.name}`);
       return e;
     });
     // 合計枚数ごとに、点の分位から等間隔に選ぶ。手で作った面のぶんは、その枚数の枠から引く。
-    const cardsOf = (d: LevelDef): number => d.hand.length + d.items.filter((i) => i.kind === 'card').length;
+    const cardsOf = (d: LevelDef): number => d.hand.length + d.items.length;
     const picked: Cand[] = [];
     for (const [tot, q0] of Object.entries(quotaOf(band))) {
       const total = Number(tot);

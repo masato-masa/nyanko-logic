@@ -4,7 +4,7 @@
 // - 使ったカードはなくならない。1 回の実行に置けるのは手札の枚数まで。
 // - ループ ×N は「置いた位置より前（最初からそこまで）」を合計 N 回にする。
 // - 歩くカード（前進・右へ・左へ・後ろへ）は同じ高さか下りだけ。ジャンプは目の前がちょうど 1 段上のときだけ登る。進めないときは空振りしてその場に残る。
-// - 盤面のカードは通ると拾い、次の実行から手札に入る。魚は通った時点で体力 +1。
+// - 盤面のカードは通ると拾い、次の実行から手札に入る。同じ 2 択（group）の物は、どれか 1 つを拾うとほかは取れなくなる。
 // - クリアは「実行が終わったときに家のマスにいる」こと。通過では届いていない。
 
 // 手札のカード: F 前進 / MR 右へ進む / ML 左へ進む / MB 後ろへ進む（MR・ML・MB は向きを変えずに 1 マス）
@@ -67,8 +67,11 @@ export function target(L: Level, pos: number, d: number, card: Card): number {
 export interface Item {
   r: number;
   c: number;
-  kind: 'card' | 'fish';
-  card?: Card;
+  /** 盤に落ちているのはカードだけ（魚は 2026-12-09 に削除） */
+  kind: 'card';
+  card: Card;
+  /** 同じ番号の物は 2 択: どれか 1 つを取ると、ほかは取れなくなる（消える） */
+  group?: number;
 }
 
 export interface LevelDef {
@@ -94,6 +97,8 @@ export interface Level {
   home: number;
   /** マス → 盤面の物の番号（無ければ -1） */
   itemAt: Int8Array;
+  /** 物 → 同じ 2 択の相手のビット（これが拾われていたら、その物は取れない） */
+  excl: Int32Array;
 }
 
 export interface State {
@@ -133,7 +138,9 @@ export function compile(def: LevelDef): Level {
       height[r * w + c] = ch === '#' ? -1 : Number(ch);
     }
   def.items.forEach((it, i) => (itemAt[it.r * w + it.c] = i));
-  return { def, w, h, height, home: def.home[0] * w + def.home[1], itemAt };
+  const excl = new Int32Array(def.items.length);
+  def.items.forEach((a, i) => def.items.forEach((b, j) => i !== j && a.group !== undefined && a.group === b.group && (excl[i]! |= 1 << j)));
+  return { def, w, h, height, home: def.home[0] * w + def.home[1], itemAt, excl };
 }
 
 export const initialState = (L: Level): State => ({
@@ -147,7 +154,7 @@ export const initialState = (L: Level): State => ({
 export function handOf(L: Level, s: State): Card[] {
   const out = [...L.def.hand];
   L.def.items.forEach((it, i) => {
-    if (it.kind === 'card' && s.got & (1 << i)) out.push(it.card!);
+    if (s.got & (1 << i)) out.push(it.card);
   });
   return out;
 }
@@ -208,7 +215,7 @@ export function canPlace(hand: readonly Card[], prog: readonly Card[]): boolean 
 export function run(L: Level, s: State, prog: readonly Card[], trace?: Step[]): State | null {
   if (s.hunger <= 0) return null;
   let { pos, dir, got } = s;
-  let hunger = s.hunger - 1;
+  const hunger = s.hunger - 1;
   const { ops, inf } = expandOps(prog);
   /** 命令 1 つを動かす。チェックは条件が合わないとき、守る命令の数（n）を返す（呼び側が飛ばす）。 */
   const doOp = (op: Op): number => {
@@ -228,10 +235,9 @@ export function run(L: Level, s: State, prog: readonly Card[], trace?: Step[]): 
         pos = to;
         kind = card === 'J' ? 'jump' : 'move';
         const it = L.itemAt[pos]!;
-        if (it >= 0 && !(got & (1 << it))) {
+        if (it >= 0 && !(got & ((1 << it) | L.excl[it]!))) {
           got |= 1 << it;
           pick = it;
-          if (L.def.items[it]!.kind === 'fish') hunger++;
         }
       } else kind = 'bump';
     }
@@ -255,5 +261,7 @@ export function run(L: Level, s: State, prog: readonly Card[], trace?: Step[]): 
   }
 }
 
+/** 物 i が今も盤に残っているか（まだ拾っていない、かつ 2 択の相手も拾っていない） */
+export const itemLeft = (L: Level, got: number, i: number): boolean => !(got & ((1 << i) | L.excl[i]!));
 export const isClear = (L: Level, s: State): boolean => s.pos === L.home;
 export const key = (s: State): number => ((s.got * 32 + s.hunger) * 4 + s.dir) * 256 + s.pos;

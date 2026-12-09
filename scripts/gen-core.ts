@@ -2,11 +2,11 @@
 // 1. 盤（岩・高さ）と猫の位置を置き、手札で「わざと解く並び」を実行回数ぶん決めて動かす。行き着いた所を家にする（解の骨格から逆算）。
 // 2. ソルバーで条件を確かめる: 最少の実行回数 = 空腹度（余裕なし）、手札のどの 1 枚を抜いても解けない、盤面の物はどれも要る、帯の手筋が要る。
 // 3. 岩と高さを山登りで動かし、「でたらめに並べて解ける確率」を下げる（＝工夫が要る）。最後に、外しても難しさが変わらない岩を外す。
-import { type Card, type Item, type LevelDef, DC, DR, STEP, TURN, compile, expandOps, initialState, isCheck, isInf, isTurn, run } from '../src/engine.ts';
-import { NO, type SolveOpts, programsOf, solve } from '../src/solver.ts';
+import { type Card, type Item, type LevelDef, type Step, DC, DR, STEP, TURN, compile, expandOps, handOf, initialState, isCheck, isClear, isInf, isTurn, key, run } from '../src/engine.ts';
+import { NO, type SolveOpts, forEachRun, programsOf, solve } from '../src/solver.ts';
 import { mulberry32 } from '../src/rng.ts';
 
-export type Need = 'pick' | 'fish' | 'jump' | 'loop' | 'side' | 'inf' | 'check';
+export type Need = 'pick' | 'choice' | 'jump' | 'loop' | 'side' | 'inf' | 'check';
 export interface Band {
   name: string;
   /** 使うカードの合計枚数（最初の手札 + 盤のカード）→ 面の数 */
@@ -23,7 +23,6 @@ export interface Band {
   h: [number, number];
   rock: [number, number];
   /** 魚の数の候補 */
-  fish: number[];
   heights: boolean;
   /** 全部要る */
   need: Need[];
@@ -37,6 +36,8 @@ export interface Band {
   grow?: { border: boolean; rock: number; open: number };
   /** ∞ の扱い（2026-12-09）: 'need' ∞ が要る / 'no' ∞ なしでも解ける（最少の実行回数は変わらない）/ 省略 どちらでもよい */
   inf?: 'need' | 'no';
+  /** 2 択のカード（同じ組のどちらか 1 つしか取れない）を作る（2026-12-09） */
+  twin?: boolean;
 }
 
 /** 合計 total 枚になる手札と盤のカードを作る。ループは 5 枚までなら 2 枚・6 枚以上は 1 枚、チェックは 2 枚、曲がりは 3 枚まで。 */
@@ -88,9 +89,8 @@ export function evaluate(def: LevelDef, band: Band, full = true): Cand | null {
   const L = compile(def);
   const s0 = initialState(L);
   if (s0.pos === L.home) return null;
-  const fishN = def.items.filter((i) => i.kind === 'fish').length;
   const sol = solve(L, s0);
-  if (sol.root.min !== def.hunger + fishN) return null;
+  if (sol.root.min !== def.hunger) return null;
   const score = -Math.log10(sol.root.p) - 0.6 * Math.log2(sol.root.routes);
   const cand: Cand = { def, score, p: sol.root.p, routes: sol.root.routes, states: sol.states, feats: [], needs: [] };
   if (!full) return cand;
@@ -102,17 +102,24 @@ export function evaluate(def: LevelDef, band: Band, full = true): Cand | null {
     if (hand.length === 0) continue;
     if (!no({ hand })) return null;
   }
-  // 盤面の物はどれも要る
-  for (let i = 0; i < def.items.length; i++) {
-    const d2 = { ...def, items: def.items.filter((_, j) => j !== i) };
+  // 盤面の物はどれも要る。2 択（同じ group）は、組ごと抜いたら解けない／どちらか 1 つだけ残しても、同じ実行回数で解ける
+  const units = new Map<string, number[]>();
+  def.items.forEach((it, i) => {
+    const k = it.group === undefined ? `s${i}` : `g${it.group}`;
+    units.set(k, [...(units.get(k) ?? []), i]);
+  });
+  const minWith = (keep: (i: number) => boolean): number => {
+    const d2 = { ...def, items: def.items.filter((_, j) => keep(j)) };
     const L2 = compile(d2);
-    const fish2 = d2.items.filter((x) => x.kind === 'fish').length;
-    // 魚を抜いたら空腹度はそのまま（魚なしで届くかを見る）
-    if (solve(L2, initialState(L2)).root.min < Infinity && fish2 + def.hunger >= 0) return null;
+    return solve(L2, initialState(L2)).root.min;
+  };
+  for (const idxs of units.values()) {
+    if (minWith((j) => !idxs.includes(j)) < Infinity) return null;
+    if (idxs.length > 1) for (const m of idxs) if (minWith((j) => j === m || !idxs.includes(j)) !== def.hunger) return null;
   }
   const needs: Need[] = [];
-  if (def.items.some((i) => i.kind === 'card')) needs.push('pick');
-  if (fishN > 0) needs.push('fish');
+  if (def.items.length > 0) needs.push('pick');
+  if (def.items.some((i) => i.group !== undefined)) needs.push('choice');
   if (def.hand.includes('J') || def.items.some((i) => i.card === 'J')) needs.push('jump');
   if (def.hand.includes('LP') || def.items.some((i) => i.card === 'LP')) needs.push('loop');
   const SIDE = ['U', 'MR', 'ML', 'MB'];
@@ -157,7 +164,6 @@ function skeleton(band: Band, total: number, rng: () => number): LevelDef | null
   if (!dealt) return null;
   const { hand, pickups: pickupCards } = dealt;
   const runs = randInt(rng, band.runs[0], band.runs[1]);
-  const fishN = pick(rng, band.fish);
   const def: LevelDef = {
     id: '',
     tiles: grid.map((row) => row.join('')),
@@ -165,7 +171,7 @@ function skeleton(band: Band, total: number, rng: () => number): LevelDef | null
     home: [0, 0],
     hand,
     items: [],
-    hunger: runs - fishN,
+    hunger: runs,
   };
   if (def.hunger < 1) return null;
   // わざと解く並びを決めながら動かす。拾う物は、その回に通るマスへ置く。
@@ -174,9 +180,8 @@ function skeleton(band: Band, total: number, rng: () => number): LevelDef | null
   s.hunger = 99;
   const ends: number[] = [s.pos];
   const pendingCards = pickupCards.slice();
-  let pendingFish = fishN;
   for (let k = 0; k < runs; k++) {
-    const cur = [...hand, ...def.items.filter((it, i) => it.kind === 'card' && s.got & (1 << i)).map((it) => it.card!)];
+    const cur = [...hand, ...def.items.filter((it, i) => s.got & (1 << i)).map((it) => it.card)];
     const progs = programsOf(cur).filter((p) => p.length >= Math.min(2, cur.length) && !p.some(isInf)); // ∞ の並びは骨格の途中では使わない（止まらないことがある）
     const prog = pick(rng, progs);
     const trace: import('../src/engine.ts').Step[] = [];
@@ -190,14 +195,6 @@ function skeleton(band: Band, total: number, rng: () => number): LevelDef | null
       const p = pick(rng, cells);
       drops.push({ r: Math.floor(p / w), c: p % w, kind: 'card', card: pendingCards.shift()! });
     }
-    if (pendingFish > 0 && cells.length && (rng() < 0.5 + k * 0.25 || runs - k <= pendingFish)) {
-      const rest = cells.filter((p) => !drops.some((d) => d.r * w + d.c === p));
-      if (rest.length) {
-        const p = pick(rng, rest);
-        drops.push({ r: Math.floor(p / w), c: p % w, kind: 'fish' });
-        pendingFish--;
-      }
-    }
     if (drops.length) {
       // 物を置いたら、この回をやり直して拾ったことにする
       def.items.push(...drops);
@@ -206,7 +203,7 @@ function skeleton(band: Band, total: number, rng: () => number): LevelDef | null
     s = run(L, s, prog)!;
     ends.push(s.pos);
   }
-  if (pendingCards.length || pendingFish) return null;
+  if (pendingCards.length) return null;
   const home = s.pos;
   if (ends.slice(0, -1).includes(home)) return null;
   def.home = [Math.floor(home / w), home % w];
@@ -242,10 +239,14 @@ function skeletonGrow(band: Band, total: number, rng: () => number): LevelDef | 
   const cat: [number, number, number] = [Math.floor(pos / w), pos % w, dir];
   const ends = [pos];
   let home = -1;
-  const all = programsOf(hand);
+  // 途中の回で拾うカード（通ったマスに置く）。次の回から手札に入る
+  const items: Item[] = [];
+  const pending = dealt.pickups.slice();
+  let cur = hand.slice();
   for (let k = 0; k < runs; k++) {
     const last = k === runs - 1;
-    const pool = all.filter((p) => p.length >= Math.min(2, hand.length) && (last ? p.some(isInf) : !p.some(isInf)));
+    const all = programsOf(cur);
+    const pool = all.filter((p) => p.length >= Math.min(2, cur.length) && (last ? p.some(isInf) : !p.some(isInf)));
     if (!pool.length) return null;
     // なるべく手札を全部使う並びにする（使わない札は後で抜かれる）
     const maxLen = Math.max(...pool.map((p) => p.length));
@@ -284,9 +285,18 @@ function skeletonGrow(band: Band, total: number, rng: () => number): LevelDef | 
       home = cand[Math.min(cand.length - 1, Math.floor(cand.length * (0.4 + 0.6 * rng())))]!;
       pos = home;
     }
+    if (!last && pending.length) {
+      const cells = seq.filter((p) => p !== ends[0] && !ends.includes(p) && p !== pos && !items.some((it) => it.r * w + it.c === p));
+      if (cells.length) {
+        const p = pick(rng, cells);
+        const card = pending.shift()!;
+        items.push({ r: Math.floor(p / w), c: p % w, kind: 'card', card });
+        cur = [...cur, card];
+      }
+    }
     ends.push(pos);
   }
-  if (home < 0 || ends.slice(0, -1).includes(home)) return null;
+  if (pending.length || home < 0 || ends.slice(0, -1).includes(home)) return null;
   const rows: string[] = [];
   for (let r = 0; r < h; r++) {
     let row = '';
@@ -297,7 +307,7 @@ function skeletonGrow(band: Band, total: number, rng: () => number): LevelDef | 
     rows.push(row);
   }
   const hh = [Math.floor(home / w), home % w] as [number, number];
-  return { id: '', tiles: rows, cat, home: hh, hand, items: [], hunger: runs };
+  return { id: '', tiles: rows, cat, home: hh, hand, items, hunger: runs };
 }
 
 function mutate(def: LevelDef, band: Band, rng: () => number): LevelDef {
@@ -364,7 +374,7 @@ function trim(def: LevelDef): LevelDef {
   return { ...def, tiles, cat, home, items };
 }
 
-const cardsOf = (d: LevelDef): number => d.hand.length + d.items.filter((i) => i.kind === 'card').length;
+const cardsOf = (d: LevelDef): number => d.hand.length + d.items.length;
 const minRuns = (d: LevelDef): number => {
   const L = compile(d);
   return solve(L, initialState(L)).root.min;
@@ -375,10 +385,9 @@ const minRuns = (d: LevelDef): number => {
  * 札を多めに配ってから抜くので、合計が target ちょうどになったものだけ返す。
  */
 function repair(def: LevelDef, target: number, minM = 2): LevelDef | null {
-  const fishN = def.items.filter((i) => i.kind === 'fish').length;
   const m = minRuns(def);
   if (m === Infinity) return null;
-  let d: LevelDef = { ...def, hunger: m - fishN };
+  let d: LevelDef = { ...def, hunger: m };
   if (d.hunger < 1 || m < minM) return null;
   for (let changed = true; changed && cardsOf(d) > target; ) {
     changed = false;
@@ -393,7 +402,6 @@ function repair(def: LevelDef, target: number, minM = 2): LevelDef | null {
     }
     if (changed) continue;
     for (let i = 0; i < d.items.length; i++) {
-      if (d.items[i]!.kind !== 'card') continue;
       const d2 = { ...d, items: d.items.filter((_, j) => j !== i) };
       if (minRuns(d2) <= m) {
         d = d2;
@@ -405,26 +413,122 @@ function repair(def: LevelDef, target: number, minM = 2): LevelDef | null {
   return cardsOf(d) === target ? d : null;
 }
 
+/** 2 択を足す: 拾うカード（A）に、同じ組の別のカード（B）を別のマスへ置く。どちらを取っても同じ実行回数で解け、組ごと無いと解けない面だけ返す。 */
+function addTwin(cur: Cand, band: Band, rng: () => number): Cand | null {
+  const def = cur.def;
+  if (!def.items.length) return null;
+  const h = def.tiles.length;
+  const w = def.tiles[0]!.length;
+  const taken = new Set([def.cat[0] * w + def.cat[1], def.home[0] * w + def.home[1], ...def.items.map((i) => i.r * w + i.c)]);
+  const cells: number[] = [];
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) if (def.tiles[r]![c] !== '#' && !taken.has(r * w + c)) cells.push(r * w + c);
+  if (!cells.length) return null;
+  for (let t = 0; t < 120; t++) {
+    const ai = Math.floor(rng() * def.items.length);
+    const a = def.items[ai]!;
+    const q = pick(rng, cells);
+    const card = pick(rng, band.pickPool.filter((c) => c !== a.card));
+    const items = def.items.map((it, i) => (i === ai ? { ...it, group: 0 } : it)).concat({ r: Math.floor(q / w), c: q % w, kind: 'card' as const, card, group: 0 });
+    const e = evaluate({ ...def, items }, band);
+    if (e) return e;
+  }
+  return null;
+}
+
+/**
+ * 盤をコンパクトにする（2026-12-09）。猫が通って解けるどの手順の道すじ・その隣（チェックが見るマス）・猫・家・物から外れたマスは、
+ * 解の数・最短手数・難しさ（でたらめに解ける確率）に関わらないので、岩にしてよい（rockInert）。そのうえで、使わない外周の行・列を落とす。
+ * 削る前後で、最短手数・解の数・道すじの数・でたらめに解ける確率がまったく同じことを確かめ、違えば元のまま返す。
+ */
+export function compact(def: LevelDef, rockInert: boolean): LevelDef {
+  const L = compile(def);
+  const s0 = initialState(L);
+  const sol = solve(L, s0);
+  const keep = new Set<number>([s0.pos, L.home, ...def.items.map((i) => i.r * L.w + i.c)]);
+  const addPath = (trace: { pos: number; dir: number }[], from: number): void => {
+    keep.add(from);
+    for (const st of trace) keep.add(st.pos);
+  };
+  // 勝てる手順の通ったマス
+  for (const [k, node] of sol.memo) {
+    if (node.min === Infinity) continue;
+    // 状態の復元: key = ((got * 32 + hunger) * 4 + dir) * 256 + pos
+    const pos = k % 256;
+    const dir = Math.floor(k / 256) % 4;
+    const hunger = Math.floor(k / 1024) % 32;
+    const got = Math.floor(k / 32768);
+    const s = { pos, dir, hunger, got };
+    forEachRun(L, s, handOf(L, s), (prog, n) => {
+      if (!(isClear(L, n) || (n.hunger > 0 && (sol.memo.get(key(n))?.min ?? Infinity) < Infinity))) return;
+      const tr: Step[] = [];
+      run(L, s, prog, tr);
+      addPath(tr, s.pos);
+    });
+  }
+  // その隣（チェックが見る前のマス）
+  for (const p of [...keep]) {
+    const r = Math.floor(p / L.w);
+    const c = p % L.w;
+    for (let d = 0; d < 4; d++) {
+      const nr = r + DR[d]!;
+      const nc = c + DC[d]!;
+      if (nr >= 0 && nr < L.h && nc >= 0 && nc < L.w) keep.add(nr * L.w + nc);
+    }
+  }
+  let tiles = def.tiles.map((row, r) => [...row].map((ch, c) => (rockInert && !keep.has(r * L.w + c) ? '#' : ch)));
+  // 外周のうち、残すマスが 1 つも無い行・列を落とす（盤の外は岩と同じ障害物なので、意味は変わらない）
+  let r0 = 0, r1 = L.h - 1, c0 = 0, c1 = L.w - 1;
+  const rowKeep = (r: number): boolean => Array.from({ length: L.w }, (_, c) => keep.has(r * L.w + c)).some(Boolean);
+  const colKeep = (c: number): boolean => Array.from({ length: L.h }, (_, r) => keep.has(r * L.w + c)).some(Boolean);
+  while (r0 < r1 && !rowKeep(r0)) r0++;
+  while (r1 > r0 && !rowKeep(r1)) r1--;
+  while (c0 < c1 && !colKeep(c0)) c0++;
+  while (c1 > c0 && !colKeep(c1)) c1--;
+  tiles = tiles.slice(r0, r1 + 1).map((row) => row.slice(c0, c1 + 1));
+  const d2: LevelDef = {
+    ...def,
+    tiles: tiles.map((r) => r.join('')),
+    cat: [def.cat[0] - r0, def.cat[1] - c0, def.cat[2]],
+    home: [def.home[0] - r0, def.home[1] - c0],
+    items: def.items.map((i) => ({ ...i, r: i.r - r0, c: i.c - c0 })),
+  };
+  const L2 = compile(d2);
+  const sol2 = solve(L2, initialState(L2));
+  const same = sol2.root.min === sol.root.min && sol2.root.cnt === sol.root.cnt && sol2.root.routes === sol.root.routes && Math.abs(sol2.root.p - sol.root.p) < 1e-12;
+  return same ? d2 : def;
+}
+
 export function makeCandidate(band: Band, total: number, seed: number, iters = 120): Cand | null {
   const rng = mulberry32(seed);
+  // 2 択の面は、まず 1 枚少ない面を（2 択の条件なしで）作ってから 2 択の相手を足し、合計を total にそろえる
+  const base = band.twin ? total - 1 : total;
+  const bb: Band = band.twin ? { ...band, need: [], needAny: undefined } : band;
   let cur: Cand | null = null;
   for (let tries = 0; tries < 400 && !cur; tries++) {
     // 1〜2 枚多めに配り、要らない札を抜いて target 枚にする
-    const extra = randInt(rng, 0, total >= 8 ? 0 : total === 7 ? 1 : 2);
-    const sk = band.grow ? skeletonGrow(band, total + extra, rng) : skeleton(band, total + extra, rng);
-    const d = sk && repair(sk, total, band.grow ? 1 : 2);
-    if (d) cur = evaluate(d, band);
+    const extra = randInt(rng, 0, base >= 8 ? 0 : base === 7 ? 1 : 2);
+    const sk = band.grow ? skeletonGrow(band, base + extra, rng) : skeleton(band, base + extra, rng);
+    const d = sk && repair(sk, base, band.grow ? 1 : 2);
+    if (d) cur = evaluate(d, bb);
   }
   if (!cur) return null;
   for (let i = 0; i < iters; i++) {
-    const d = mutate(cur.def, band, rng);
-    const quick = evaluate(d, band, false);
+    const d = mutate(cur.def, bb, rng);
+    const quick = evaluate(d, bb, false);
     if (!quick || quick.score < cur.score) continue;
-    const e = evaluate(d, band);
+    const e = evaluate(d, bb);
     if (e) cur = e;
   }
-  if (band.grow) return cur;
-  cur = tidy(tidy(cur, band), band);
-  const t = trim(cur.def);
-  return evaluate(t, band) ?? cur;
+  if (!band.grow) {
+    cur = tidy(tidy(cur, bb), bb);
+    cur = evaluate(trim(cur.def), bb) ?? cur;
+  }
+  if (band.twin) {
+    const t = addTwin(cur, band, rng);
+    if (!t) return null;
+    cur = t;
+  }
+  // 盤をコンパクトに（通らない所・使わない外周を削る）。迷路は残りを岩にし、開けた盤は外周だけ削る
+  const small = compact(cur.def, !!band.grow);
+  return small === cur.def ? cur : (evaluate(small, band) ?? cur);
 }

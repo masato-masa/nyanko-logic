@@ -1,5 +1,5 @@
 // ChatGPT が描いた透明シートを WebP に切り出す。  npm run art
-// - assets-src/sheet.png（2x2: 猫・家・魚・岩）→ home・fish・rock（左上の猫は使わない）
+// - assets-src/sheet.png（2x2: 猫・家・魚・岩）→ home・rock（左上の猫は使わない）
 // - assets-src/cat-dirs.png（2x2: 上・右・下・左を向いた猫、2026-12-08）→ cat-0〜cat-3（0 上 1 右 2 下 3 左）
 // 手作業で切らない。アルファの連結成分を求めて小さな破片を捨て、外接矩形で切り、透明な正方形の中央へ置く。
 import sharp from 'sharp';
@@ -82,9 +82,10 @@ async function put(part, scale, size, name, anchor = 'centre') {
 
 // ---- 4 種（盤は 1 マス最大 72px。2 倍密度で 144px） ----
 const PS = 144;
-const NAMES = ['cat', 'home', 'fish', 'rock'];
+const NAMES = ['cat', 'home', 'fish', 'rock']; // 魚は使わない（2026-12-09 削除）。切り出しだけ出さない
 const fill = { home: 0.96, fish: 0.9, rock: 0.92 };
 for (let i = 1; i < 4; i++) {
+  if (NAMES[i] === 'fish') continue;
   const p = await extract('assets-src/sheet.png', 2, 2, i, 0.3);
   await put(p, (PS * fill[NAMES[i]]) / Math.max(p.w, p.h), PS, NAMES[i]);
 }

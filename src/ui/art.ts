@@ -4,7 +4,7 @@ import type { Card } from '../engine.ts';
 
 const BASE = import.meta.env.BASE_URL;
 /** cat-0〜3 は猫の向き（0 上 1 右 2 下 3 左） */
-export const ART_FILES = ['cat-0', 'cat-1', 'cat-2', 'cat-3', 'home', 'fish', 'rock'] as const;
+export const ART_FILES = ['cat-0', 'cat-1', 'cat-2', 'cat-3', 'home', 'rock'] as const;
 type ArtName = (typeof ART_FILES)[number];
 const ready = new Set<ArtName>();
 /** 絵の読み込みを試す。読めたものだけ画像で描く。 */
@@ -42,15 +42,6 @@ export function homeArt(): string {
     <rect x="22" y="44" width="56" height="42" rx="4" fill="#fff4e2" stroke="#8a5a4a" stroke-width="3"/>
     <path d="M12 48 L50 14 L88 48 Z" fill="#e26d5a" stroke="#8a4a3a" stroke-width="3" stroke-linejoin="round"/>
     <rect x="42" y="60" width="16" height="26" rx="7" fill="#b07a52"/>
-  </g>`;
-}
-
-export function fishArt(): string {
-  if (ready.has('fish')) return img('fish', 14, 14, 72);
-  return `<g>
-    <path d="M20 50 Q42 26 66 50 Q42 74 20 50 Z" fill="#7cb8e8" stroke="#3d6f9a" stroke-width="3"/>
-    <path d="M64 50 L84 36 L80 50 L84 64 Z" fill="#7cb8e8" stroke="#3d6f9a" stroke-width="3" stroke-linejoin="round"/>
-    <circle cx="32" cy="47" r="3.4" fill="#22384c"/>
   </g>`;
 }
 
@@ -97,10 +88,13 @@ export const cardLabel = (c: Card): string => (c === 'X2' ? '×2' : c === 'X3' ?
 export const cardHtml = (c: Card, extra = ''): string =>
   `<span class="card-face k-${c}${extra}"><span class="card-ico">${cardIcon(c)}</span>${cardLabel(c) ? `<span class="card-n">${cardLabel(c)}</span>` : ''}</span>`;
 
+export const GROUP_COLORS = ['#e8873a', '#2f9fb5', '#c25a9a'];
 /** 盤に落ちているカード（100 の箱） */
-export function cardItemArt(c: Card): string {
+export function cardItemArt(c: Card, group = -1): string {
+  // 2 択の札は、組ごとの色の枠で見分ける（どちらか 1 つしか取れない）
+  const stroke = group < 0 ? '#9179d1' : GROUP_COLORS[group % GROUP_COLORS.length]!;
   return `<g transform="rotate(-8 50 50)">
-    <rect x="24" y="18" width="52" height="64" rx="9" fill="#fff" stroke="#9179d1" stroke-width="4"/>
+    <rect x="24" y="18" width="52" height="64" rx="9" fill="#fff" stroke="${stroke}" stroke-width="${group < 0 ? 4 : 7}"/>
     <g transform="translate(32 28) scale(1.5)" color="#6a55b0">${cardIcon(c).replace('<svg ', '<svg width="24" height="24" ')}</g>
     ${cardLabel(c) ? `<text x="50" y="76" text-anchor="middle" font-size="15" font-weight="700" fill="#6a55b0">${cardLabel(c)}</text>` : ''}
   </g>`;

@@ -1,7 +1,7 @@
-import { type Card, type Level, type State, type Step, CARD_NAME, compile, handOf, initialState, isClear, isInf, isLoop, run } from '../../engine.ts';
+import { type Card, type Level, type State, type Step, CARD_NAME, compile, handOf, initialState, isClear, isInf, isLoop, itemLeft, run } from '../../engine.ts';
 import { ALL_LEVELS, getLevel, nextLevelId } from '../../levels.ts';
 import { type Node, nextProgram, solve } from '../../solver.ts';
-import { cardHtml, cardItemArt, catArt, fishArt, homeArt, loadArt, rockArt } from '../art.ts';
+import { cardHtml, cardItemArt, catArt, homeArt, loadArt, rockArt } from '../art.ts';
 import { iconBack, iconGear, iconHelp, iconHint, iconReset, iconUndo } from '../icons.ts';
 import { openHelpSheet, openSettingsSheet } from '../sheets.ts';
 import { sfx } from '../sfx.ts';
@@ -183,11 +183,11 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     svg.innerHTML = out;
     itemEls.clear();
     level.items.forEach((it, i) => {
-      if (cur.got & (1 << i)) return;
+      if (!itemLeft(L, cur.got, i)) return;
       const p = it.r * L.w + it.c;
       const g = document.createElementNS(SVGNS, 'g');
       g.setAttribute('transform', `translate(${cx(p)} ${cy(p)}) scale(${s})`);
-      g.innerHTML = it.kind === 'fish' ? fishArt() : cardItemArt(it.card!);
+      g.innerHTML = cardItemArt(it.card, it.group ?? -1);
       g.classList.add('item');
       svg.appendChild(g);
       itemEls.set(i, g);
@@ -290,8 +290,15 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
         const el = itemEls.get(st.pick);
         el?.classList.add('picked');
         later(() => el?.remove(), 300);
-        if (level.items[st.pick]!.kind === 'fish') sfx.fish();
-        else sfx.pick();
+        // 2 択の相手は、このとき取れなくなって消える
+        level.items.forEach((o, k) => {
+          if (k !== st.pick && o.group !== undefined && o.group === level.items[st.pick]!.group) {
+            const oe = itemEls.get(k);
+            oe?.classList.add('picked');
+            later(() => oe?.remove(), 300);
+          }
+        });
+        sfx.pick();
       }
       cur = { ...cur, hunger: st.hunger };
       drawStatus();

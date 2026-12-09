@@ -2,8 +2,8 @@ import { ALL_LEVELS } from '../levels.ts';
 
 // 他のゲームと被らない接頭辞（nyanlogi:）。クリアは面の番号（1〜100）に付く。
 // 途中のようす = これまでの実行の並び（"F.R.X2|F.F" のような文字列）と使ったヒントの数。面を作り直したら v を上げて捨てる（v2: 2026-12-08 手札を増やして作り直し / v3: 同日 カードを足して作り直し / v4: 同日 段差を 1 段に統一して作り直し / v5: 2026-12-09 無限ループ・if・迷路で作り直し / v6: 同日 ループ 1 種類（∞ を回数の 1 つに）・チェックに変えて作り直し）。
-const KEY = 'nyanlogi:v6';
-const KEY_SAVE = 'nyanlogi:save:v6';
+const KEY = 'nyanlogi:v7';
+const KEY_SAVE = 'nyanlogi:save:v7';
 export const starsOf = (hints: number): 1 | 2 | 3 => (hints === 0 ? 3 : hints <= 2 ? 2 : 1);
 type Rec = { stars: 1 | 2 | 3; moves: number };
 export interface Saved {

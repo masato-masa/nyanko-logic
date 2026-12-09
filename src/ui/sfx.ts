@@ -223,13 +223,6 @@ export const sfx = {
     buzz(10);
     if (!sample('cat', semis(7), 0.7)) tone(300, 0.2, 'sine', 0.06, 0, 900);
   },
-  /** 魚を食べた（体力 +1） */
-  fish(): void {
-    buzz([8, 30, 12]);
-    if (sample('cat', semis(10))) return;
-    tone(784, 0.1, 'triangle', 0.07);
-    tone(1319, 0.2, 'triangle', 0.07, 0.1);
-  },
   /** 盤のカードを拾った */
   pick(): void {
     buzz(12);

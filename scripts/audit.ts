@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 
 type C = string;
-interface Def { id: string; tiles: string[]; cat: number[]; home: number[]; hand: C[]; items: { r: number; c: number; kind: string; card?: C }[]; hunger: number }
+interface Def { id: string; tiles: string[]; cat: number[]; home: number[]; hand: C[]; items: { r: number; c: number; kind: string; card: C; group?: number }[]; hunger: number }
 const file = process.argv[2] ?? '../src/levels.json';
 const levels = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as Def[];
 
@@ -52,7 +52,7 @@ function minRuns(d: Def): number {
     const nextF: S[] = [];
     for (const s of frontier) {
       if (s.hu < 1) continue;
-      const hand = [...d.hand, ...s.got.filter((i) => d.items[i]!.kind === 'card').map((i) => d.items[i]!.card!)];
+      const hand = [...d.hand, ...s.got.map((i) => d.items[i]!.card)];
       for (const p of perms(hand)) {
         let { r, c, d: dir, hu } = s;
         hu -= 1;
@@ -82,10 +82,9 @@ function minRuns(d: Def): number {
               r = nr;
               c = nc;
               const ii = d.items.findIndex((it) => it.r === r && it.c === c);
-              if (ii >= 0 && !got.includes(ii)) {
-                got.push(ii);
-                if (d.items[ii]!.kind === 'fish') hu++;
-              }
+              // 同じ group（2 択）の物をすでに拾っていたら、取れない
+              const g = ii >= 0 ? d.items[ii]!.group : undefined;
+              if (ii >= 0 && !got.includes(ii) && !(g !== undefined && got.some((o) => d.items[o]!.group === g))) got.push(ii);
               if (r === d.home[0] && c === d.home[1]) arrived = true;
             }
           }
@@ -143,16 +142,24 @@ levels.forEach((d, i) => {
   if (d.id !== String(i + 1)) errs.push('ID');
   // 段差は 1 段だけ（床は 0 と 1、ほかは岩）。2026-12-08 ユーザー指定
   if (d.tiles.some((row) => /[^01#]/.test(row))) errs.push('2 段以上の段差');
-  const fish = d.items.filter((x) => x.kind === 'fish').length;
   const m = minRuns(d);
-  if (m !== d.hunger + fish) errs.push(`最少 ${m} 回（想定 ${d.hunger + fish}）`);
+  if (m !== d.hunger) errs.push(`最少 ${m} 回（想定 ${d.hunger}）`);
+  if (d.items.some((x) => x.kind !== 'card')) errs.push('カード以外の物（魚は削除済み）');
   for (const c of new Set(d.hand)) {
     const j = d.hand.indexOf(c);
     const hand = d.hand.filter((_, k) => k !== j);
     if (hand.length && minRuns({ ...d, hand }) < Infinity) errs.push(`${c} が 1 枚余る`);
   }
-  d.items.forEach((_, j) => {
-    if (minRuns({ ...d, items: d.items.filter((__, k) => k !== j) }) < Infinity) errs.push(`物 ${j} が要らない`);
+  // 盤の物: 単独の物は抜くと解けない。2 択は、組ごと抜くと解けず、どちらか 1 つだけでも同じ回数で解ける
+  const seenG = new Set<number>();
+  d.items.forEach((it, j) => {
+    const mates = it.group === undefined ? [j] : d.items.map((o, k) => (o.group === it.group ? k : -1)).filter((k) => k >= 0);
+    if (it.group !== undefined) {
+      if (seenG.has(it.group)) return;
+      seenG.add(it.group);
+    }
+    if (minRuns({ ...d, items: d.items.filter((_, k) => !mates.includes(k)) }) < Infinity) errs.push(`物 ${j} が要らない`);
+    if (mates.length > 1) for (const k of mates) if (minRuns({ ...d, items: d.items.filter((_, q) => q === k || !mates.includes(q)) }) !== d.hunger) errs.push(`2 択の物 ${k} だけでは解けない`);
   });
   if (errs.length) {
     bad++;

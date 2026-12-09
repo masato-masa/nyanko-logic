@@ -1,4 +1,4 @@
-// 全探索。実行のたびに「空腹度 + 残りの魚」が 1 ずつ減るので、状態のつながりに輪はできない。
+// 全探索。実行のたびに体力が 1 ずつ減るので、状態のつながりに輪はできない。
 import { type Card, type Level, type State, LOOP_CHOICES, MAX_EXPANDED, STEP, TURN, handOf, isCheck, isClear, isInf, isLoop, isTurn, key, loopTimes, obstacleAhead, run, target } from './engine.ts';
 
 const progCache = new Map<string, Card[][]>();
@@ -81,10 +81,7 @@ function exec(L: Level, from: number, to: number, stopHome = false): boolean {
       if (nx >= 0) {
         sPos = nx;
         const it = L.itemAt[sPos]!;
-        if (it >= 0 && !(sGot & (1 << it))) {
-          sGot |= 1 << it;
-          if (L.def.items[it]!.kind === 'fish') sHun++;
-        }
+        if (it >= 0 && !(sGot & ((1 << it) | L.excl[it]!))) sGot |= 1 << it;
         if (stopHome && sPos === L.home) return true;
       } else sBump = true;
     }
