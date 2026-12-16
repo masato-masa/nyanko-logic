@@ -386,7 +386,10 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       return;
     }
     persist();
-    if (cur.hunger <= 0) sfx.empty();
+    if (cur.hunger <= 0) {
+      sfx.empty();
+      toast('体力がなくなりました。下のボタンで 1 回戻すか、最初からやり直せます');
+    }
   };
 
   const toast = (text: string): void => {
