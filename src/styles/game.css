@@ -293,3 +293,70 @@
   box-shadow: 0 3px 10px #0002; pointer-events: none; animation: toast-out 2.2s ease forwards;
 }
 @keyframes toast-out { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+
+/* チェックが守るカード: チェックと同じ赤で、やわらかく光らせる */
+.slot.in-check .card-face {
+  background: #fff1f3;
+  box-shadow: 0 2px 0 #c24f6b, 0 0 0 3px rgb(217 102 126 / 0.28), 0 0 12px rgb(217 102 126 / 0.45);
+}
+.slot.in-check::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  right: -5px;
+  bottom: -5px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(217 102 126 / 0.45);
+}
+/* ドラッグ */
+.slot,
+.hcard {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 50;
+  pointer-events: none;
+  filter: drop-shadow(0 6px 10px rgb(60 40 120 / 0.3));
+}
+.drag-ghost .card-face {
+  transform: rotate(-4deg) scale(1.08);
+}
+.slot.ghost .card-face {
+  opacity: 0.55;
+  border-style: dashed;
+}
+.hcard.lifting .card-face {
+  opacity: 0.25;
+}
+.wiggle .card-face {
+  animation: wiggle 0.3s ease;
+}
+@keyframes wiggle {
+  25% { transform: translateX(-3px); }
+  75% { transform: translateX(3px); }
+}
+/* 実行中: チェックが当たった・外れた・飛ばされたカード */
+.slot.hit .card-face {
+  background: #ffe0e6;
+}
+.slot.miss .card-face {
+  background: #f1eef7;
+}
+.slot.skipped .card-face {
+  opacity: 0.35;
+}
+/* 実行中は「止める」 */
+.go-btn.stop {
+  background: #e26d5a;
+  box-shadow: 0 3px 0 #b44a3a;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wiggle .card-face { animation: none; }
+}

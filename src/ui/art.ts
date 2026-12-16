@@ -78,12 +78,16 @@ export function cardIcon(c: Card): string {
     case 'X3':
     case 'IN':
       return S('<path d="M18 9 a7 7 0 1 0 1.5 6"/><path d="M19 3.5 V9 H13.5"/>');
-    // チェック: チェックマーク
+    // チェック: チェックマーク（後ろの何枚を守るかは下の数字で見せる）
     case 'CK':
+    case 'C1':
+    case 'C2':
+    case 'C3':
       return S('<path d="M4.5 12.5 L10 18 L19.5 6.5"/>');
   }
 }
-export const cardLabel = (c: Card): string => (c === 'X2' ? '×2' : c === 'X3' ? '×3' : c === 'IN' ? '∞' : c === 'LP' ? '×N' : '');
+const LABEL: Partial<Record<Card, string>> = { X2: '×2', X3: '×3', IN: '∞', LP: '×N', C1: '1', C2: '2', C3: '3', CK: 'N' };
+export const cardLabel = (c: Card): string => LABEL[c] ?? '';
 /** カード 1 枚の HTML（手札・並び・ヘルプで共通） */
 export const cardHtml = (c: Card, extra = ''): string =>
   `<span class="card-face k-${c}${extra}"><span class="card-ico">${cardIcon(c)}</span>${cardLabel(c) ? `<span class="card-n">${cardLabel(c)}</span>` : ''}</span>`;

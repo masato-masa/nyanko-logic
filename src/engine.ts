@@ -2,21 +2,22 @@
 //
 // - カードを横一列に並べて「実行」する。実行するたびに体力（コード上は hunger）が 1 減る。
 // - 使ったカードはなくならない。1 回の実行に置けるのは手札の枚数まで。
-// - ループ ×N は「置いた位置より前（最初からそこまで）」を合計 N 回にする。
 // - 歩くカード（前進・右へ・左へ・後ろへ）は同じ高さか下りだけ。ジャンプは目の前がちょうど 1 段上のときだけ登る。進めないときは空振りしてその場に残る。
 // - 盤面のカードは通ると拾い、次の実行から手札に入る。同じ 2 択（group）の物は、どれか 1 つを拾うとほかは取れなくなる。
-// - クリアは「実行が終わったときに家のマスにいる」こと。通過では届いていない。
+// - クリアは「実行が終わったときに家のマスにいる」こと。通過では届いていない（∞ のある並びだけは、家に着いた瞬間に止まる）。
 
 // 手札のカード: F 前進 / MR 右へ進む / ML 左へ進む / MB 後ろへ進む（MR・ML・MB は向きを変えずに 1 マス）
 // R 右を向く / L 左を向く / U 後ろを向く / J ジャンプ
-// LP ループ（置くとき回数を選ぶ: ×2・×3・∞）/ CK チェック（2026-12-09 変更。下の説明）
-// 並び（プログラム）の中では、ループは選んだ回数の X2 / X3 / IN（∞）で表す。手札に X2・X3・IN は無い。
-//   ループ: それより前に並べたカード全部を、合わせて N 回くり返す。∞（IN）は家に着くまで繰り返し、着いた瞬間に止まる。
-//           着けないまま同じ状態に戻る（止まらない）並びは実行できない。IN は列の最後に置く（後ろに置いたカードは動かない）。
-//   チェック: 目の前が障害物（前進で進めない: 岩・上りの段差・盤の端）なら後ろのカードを実行し、そうでなければ飛ばす。
-//           飛ばすのは、次のループのカードの手前まで（ループが無ければ最後まで）。ループのカード自体は飛ばさない。
-//           ループで繰り返すたびに、チェックは評価し直す。
-export type Card = 'F' | 'MR' | 'ML' | 'MB' | 'R' | 'L' | 'U' | 'J' | 'LP' | 'CK' | 'X2' | 'X3' | 'IN';
+// LP ループ / CK チェック。並べたあと、押すたびに数が変わる（2026-12-16 変更）。
+// 並び（プログラム）の中では、ループは X2 / X3 / IN（∞）、チェックは C1 / C2 / C3 で表す。手札にこれらは無い。
+//   ループ: それより前に並べたカード全部（最初からそこまで）を、合わせて N 回くり返す。
+//           ∞（IN）は家に着くまで繰り返し、着いた瞬間に止まる。着かなければずっと回る（画面では止めるボタンで止める。
+//           裏の止め役: 100 周、または 1 回の実行で 20000 歩）。∞ の後ろにもカードを置ける（∞ が止まらない限り動かない）。
+//   チェック N: 目の前が障害物（前進で進めない: 岩・上りの段差・盤の端）なら、後ろの N 枚をそのまま実行する。
+//           そうでなければ後ろの N 枚を飛ばす。数えるのは並びの上の枚数（ループのカードも 1 枚。飛ばしたループは繰り返さない）。
+//           ループで頭から繰り返すときは、そのループの手前までで数え終わる。繰り返すたびに評価し直す。
+// 2026-12-16 から: 置くのはドラッグだけ。並べたループ・チェックを押すと数が変わる。
+export type Card = 'F' | 'MR' | 'ML' | 'MB' | 'R' | 'L' | 'U' | 'J' | 'LP' | 'CK' | 'X2' | 'X3' | 'IN' | 'C1' | 'C2' | 'C3';
 export const CARDS: Card[] = ['F', 'MR', 'ML', 'MB', 'R', 'L', 'U', 'J', 'LP', 'CK'];
 export const CARD_NAME: Record<Card, string> = {
   F: '前進',
@@ -32,19 +33,44 @@ export const CARD_NAME: Record<Card, string> = {
   X2: 'ループ×2',
   X3: 'ループ×3',
   IN: 'ループ∞',
+  C1: 'チェック 次の1枚',
+  C2: 'チェック 次の2枚',
+  C3: 'チェック 次の3枚',
 };
 /** 向きを変えるカードの回る量（右回りに 90° 単位）。向きを変えないカードは 0 */
-export const TURN: Record<Card, number> = { F: 0, MR: 0, ML: 0, MB: 0, R: 1, L: 3, U: 2, J: 0, LP: 0, CK: 0, X2: 0, X3: 0, IN: 0 };
+export const TURN: Record<Card, number> = { F: 0, MR: 0, ML: 0, MB: 0, R: 1, L: 3, U: 2, J: 0, LP: 0, CK: 0, X2: 0, X3: 0, IN: 0, C1: 0, C2: 0, C3: 0 };
 /** 進むカードの進む向き（今の向きから右回りに 90° 単位）。進まないカードは -1 */
-export const STEP: Record<Card, number> = { F: 0, MR: 1, ML: 3, MB: 2, R: -1, L: -1, U: -1, J: 0, LP: -1, CK: -1, X2: -1, X3: -1, IN: -1 };
+export const STEP: Record<Card, number> = { F: 0, MR: 1, ML: 3, MB: 2, R: -1, L: -1, U: -1, J: 0, LP: -1, CK: -1, X2: -1, X3: -1, IN: -1, C1: -1, C2: -1, C3: -1 };
 export const isTurn = (c: Card): boolean => TURN[c] !== 0;
-export const isCheck = (c: Card): boolean => c === 'CK';
+/** 並びの中のチェック（数を選んだあとの形） */
+export const isCheck = (c: Card): boolean => c === 'C1' || c === 'C2' || c === 'C3';
+export const checkCount = (c: Card): number => (c === 'C3' ? 3 : c === 'C2' ? 2 : 1);
 export const isInf = (c: Card): boolean => c === 'IN';
 /** 並びの中のループ（回数を選んだあとの形） */
 export const isLoop = (c: Card): boolean => c === 'X2' || c === 'X3' || c === 'IN';
 export const loopTimes = (c: Card): number => (c === 'X3' ? 3 : 2);
-/** ループのカードが選べる回数（並びの中での形） */
+/** ループのカードが選べる回数（並びの中での形）。押すたびにこの順で変わる */
 export const LOOP_CHOICES: Card[] = ['X2', 'X3', 'IN'];
+/** チェックのカードが選べる数（並びの中での形）。押すたびにこの順で変わる */
+export const CHECK_CHOICES: Card[] = ['C1', 'C2', 'C3'];
+/** 並びの中の形 → 手札のカード */
+export const handCard = (c: Card): Card => (isLoop(c) ? 'LP' : isCheck(c) ? 'CK' : c);
+/** 手札のカード → 並べたときの最初の形 */
+export const placedForm = (c: Card): Card => (c === 'LP' ? 'X2' : c === 'CK' ? 'C1' : c);
+/** 並べたカードを押したときの次の形（数の無いカードは null） */
+export function nextForm(c: Card): Card | null {
+  const list = isLoop(c) ? LOOP_CHOICES : isCheck(c) ? CHECK_CHOICES : null;
+  if (!list) return null;
+  return list[(list.indexOf(c) + 1) % list.length]!;
+}
+/** チェック prog[i] が守るカードの位置（並びの上で後ろの N 枚。列の終わりで切れる） */
+export function checkRange(prog: readonly Card[], i: number): number[] {
+  const c = prog[i];
+  if (!c || !isCheck(c)) return [];
+  const out: number[] = [];
+  for (let k = i + 1; k <= i + checkCount(c) && k < prog.length; k++) out.push(k);
+  return out;
+}
 /** 目の前が障害物か（前進で進めない: 岩・上りの段差・盤の端） */
 export const obstacleAhead = (L: Level, pos: number, d: number): boolean => target(L, pos, d, 'F') < 0;
 /**
@@ -86,6 +112,10 @@ export interface LevelDef {
   hunger: number;
   /** この面で覚えること（texts.ts の TECH のキー） */
   tech?: string;
+  /** 作ったときの想定の並び（回ごと）。ヒントはこれを先に使う */
+  plan?: Card[][];
+  /** 想定の並びの考え方（回ごと、ひとこと） */
+  say?: string[];
 }
 
 export interface Level {
@@ -109,7 +139,7 @@ export interface State {
   got: number;
 }
 
-export type StepKind = 'move' | 'jump' | 'turn' | 'bump' | 'check';
+export type StepKind = 'move' | 'jump' | 'turn' | 'bump' | 'check' | 'skip' | 'loop';
 export interface Step {
   card: Card;
   /** 並びの何枚目のカードの動きか */
@@ -121,11 +151,16 @@ export interface Step {
   pick: number;
   /** この 1 歩のあとの空腹度 */
   hunger: number;
+  /** チェックのとき: 目の前が障害物だったか（true なら後ろを実行） */
+  hit?: boolean;
 }
 
 export const DR = [-1, 0, 1, 0];
 export const DC = [0, 1, 0, -1];
-export const MAX_EXPANDED = 64;
+/** ∞ の裏の止め役: 何周で止めるか */
+export const INF_CAP = 100;
+/** 1 回の実行で動かす命令の上限（ループの入れ子で増えすぎたときの止め役） */
+export const OP_CAP = 20000;
 
 export function compile(def: LevelDef): Level {
   const h = def.tiles.length;
@@ -160,47 +195,13 @@ export function handOf(L: Level, s: State): Card[] {
 }
 
 
-/** 展開後の 1 命令。i は並びの何枚目か。チェックの命令は n に「守る命令の数（ここから数えて次の n 個）」を持つ */
-export interface Op {
-  i: number;
-  n: number;
-}
-
-/**
- * 並びを展開する。ループは「それより前すべて」を合計 N 回（チェックの守りも一緒に写す）。
- * チェックは次のループのカード（なければ最後）の手前までの命令を守る。IN（∞）に当たったらそこで止め、inf = true。
- */
-export function expandOps(prog: readonly Card[]): { ops: Op[]; inf: boolean } {
-  let ops: Op[] = [];
-  let open: number[] = [];
-  const close = (): void => {
-    for (const k of open) ops[k] = { ...ops[k]!, n: ops.length - k - 1 };
-    open = [];
-  };
-  for (let i = 0; i < prog.length; i++) {
-    const c = prog[i]!;
-    if (isLoop(c)) {
-      close();
-      if (isInf(c)) return { ops, inf: true };
-      const base = ops.slice();
-      for (let k = 1; k < loopTimes(c) && ops.length < MAX_EXPANDED; k++) ops = ops.concat(base);
-      if (ops.length > MAX_EXPANDED) ops = ops.slice(0, MAX_EXPANDED);
-    } else if (ops.length < MAX_EXPANDED) {
-      if (isCheck(c)) open.push(ops.length);
-      ops.push({ i, n: 0 });
-    }
-  }
-  close();
-  return { ops, inf: false };
-}
-
-/** 手札で並べられるか（枚数の範囲で。ループの回数は選べるので X2・X3・IN は LP 1 枚と数える） */
+/** 手札で並べられるか（枚数の範囲で。ループ・チェックの数は選べるので、どの形も LP・CK 1 枚と数える） */
 export function canPlace(hand: readonly Card[], prog: readonly Card[]): boolean {
   if (prog.length === 0) return false;
   const left = new Map<Card, number>();
   for (const c of hand) left.set(c, (left.get(c) ?? 0) + 1);
   for (const c0 of prog) {
-    const c: Card = isLoop(c0) ? 'LP' : c0;
+    const c = handCard(c0);
     const n = left.get(c) ?? 0;
     if (n <= 0) return false;
     left.set(c, n - 1);
@@ -208,58 +209,116 @@ export function canPlace(hand: readonly Card[], prog: readonly Card[]): boolean 
   return true;
 }
 
-/**
- * 1 回実行する。体力 0 のとき、または止まらない並び（∞ で家に着けないまま同じ状態に戻る）のとき null。
- * ∞ は家に着いた瞬間に止まる。
- */
-export function run(L: Level, s: State, prog: readonly Card[], trace?: Step[]): State | null {
-  if (s.hunger <= 0) return null;
-  let { pos, dir, got } = s;
-  const hunger = s.hunger - 1;
-  const { ops, inf } = expandOps(prog);
-  /** 命令 1 つを動かす。チェックは条件が合わないとき、守る命令の数（n）を返す（呼び側が飛ばす）。 */
-  const doOp = (op: Op): number => {
-    const card = prog[op.i]!;
-    let kind: StepKind;
-    let pick = -1;
-    let skip = 0;
-    if (isCheck(card)) {
-      kind = 'check';
-      if (!obstacleAhead(L, pos, dir)) skip = op.n;
-    } else if (isTurn(card)) {
-      dir = (dir + TURN[card]) & 3;
-      kind = 'turn';
-    } else {
-      const to = target(L, pos, (dir + STEP[card]) & 3, card);
-      if (to >= 0) {
-        pos = to;
-        kind = card === 'J' ? 'jump' : 'move';
-        const it = L.itemAt[pos]!;
-        if (it >= 0 && !(got & ((1 << it) | L.excl[it]!))) {
-          got |= 1 << it;
-          pick = it;
-        }
-      } else kind = 'bump';
-    }
-    trace?.push({ card, i: op.i, kind, pos, dir, pick, hunger });
-    return skip;
-  };
-  if (!inf) {
-    for (let j = 0; j < ops.length; j++) j += doOp(ops[j]!);
-    return { pos, dir, hunger, got };
-  }
-  if (ops.length === 0) return null;
-  const seen = new Set<number>();
-  for (;;) {
-    const k = (got * 4 + dir) * 256 + pos;
-    if (seen.has(k)) return null;
-    seen.add(k);
-    for (let j = 0; j < ops.length; j++) {
-      j += doOp(ops[j]!);
-      if (pos === L.home) return { pos, dir, hunger, got };
-    }
+/** 実行の途中の様子。run() とソルバーで共有する */
+export interface Ctx {
+  L: Level;
+  prog: readonly Card[];
+  pos: number;
+  dir: number;
+  got: number;
+  hunger: number;
+  /** 動かした命令の数 */
+  ops: number;
+  /** 並びに ∞ がある: 家に着いた瞬間に止める */
+  stopHome: boolean;
+  /** この回のうちに家のマスを通ったか */
+  home: boolean;
+  /** 空振りがあったか */
+  bump: boolean;
+  trace?: Step[];
+}
+/** 実行を途中で終わらせる合図: 'home' は ∞ のある並びで家に着いた、'stop' は止め役（止まらない） */
+export class Halt {
+  readonly why: 'home' | 'stop';
+  constructor(why: 'home' | 'stop') {
+    this.why = why;
   }
 }
+
+/** prog[lo..hi) を頭から動かす。チェックの飛ばしはこの範囲の中で数え、終わりで切れる */
+export function execRange(cx: Ctx, lo: number, hi: number): void {
+  let skip = 0;
+  for (let i = lo; i < hi; i++) {
+    if (skip > 0) {
+      skip--;
+      cx.trace?.push({ card: cx.prog[i]!, i, kind: 'skip', pos: cx.pos, dir: cx.dir, pick: -1, hunger: cx.hunger });
+      continue;
+    }
+    skip = execCard(cx, i);
+  }
+}
+
+/** prog[i] を 1 枚動かす。チェックが外れたとき、飛ばす枚数を返す */
+export function execCard(cx: Ctx, i: number): number {
+  const { L } = cx;
+  const card = cx.prog[i]!;
+  if (isCheck(card)) {
+    const hit = obstacleAhead(L, cx.pos, cx.dir);
+    cx.trace?.push({ card, i, kind: 'check', pos: cx.pos, dir: cx.dir, pick: -1, hunger: cx.hunger, hit });
+    return hit ? 0 : checkCount(card);
+  }
+  if (isLoop(card)) {
+    cx.trace?.push({ card, i, kind: 'loop', pos: cx.pos, dir: cx.dir, pick: -1, hunger: cx.hunger });
+    if (isInf(card)) {
+      for (let lap = 0; ; lap++) {
+        if (lap >= INF_CAP || i === 0) throw new Halt('stop');
+        execRange(cx, 0, i);
+      }
+    }
+    for (let k = 1; k < loopTimes(card); k++) execRange(cx, 0, i);
+    return 0;
+  }
+  if (++cx.ops > OP_CAP) throw new Halt('stop');
+  let kind: StepKind;
+  let pick = -1;
+  if (isTurn(card)) {
+    cx.dir = (cx.dir + TURN[card]) & 3;
+    kind = 'turn';
+  } else {
+    const to = target(L, cx.pos, (cx.dir + STEP[card]) & 3, card);
+    if (to >= 0) {
+      cx.pos = to;
+      kind = card === 'J' ? 'jump' : 'move';
+      const it = L.itemAt[to]!;
+      if (it >= 0 && !(cx.got & ((1 << it) | L.excl[it]!))) {
+        cx.got |= 1 << it;
+        pick = it;
+      }
+      if (to === L.home) cx.home = true;
+    } else {
+      kind = 'bump';
+      cx.bump = true;
+    }
+  }
+  cx.trace?.push({ card, i, kind, pos: cx.pos, dir: cx.dir, pick, hunger: cx.hunger });
+  if (cx.stopHome && cx.pos === L.home) throw new Halt('home');
+  return 0;
+}
+
+export interface RunResult {
+  /** 実行後の状態。止め役で止まったときは null（体力は減らさない扱い） */
+  state: State | null;
+  /** 'stop' は止め役で止まった、'home' は ∞ のある並びで家に着いて止まった */
+  halt: 'home' | 'stop' | null;
+  bump: boolean;
+}
+
+export function runEx(L: Level, s: State, prog: readonly Card[], trace?: Step[]): RunResult {
+  if (s.hunger <= 0) return { state: null, halt: null, bump: false };
+  const cx: Ctx = { L, prog, pos: s.pos, dir: s.dir, got: s.got, hunger: s.hunger - 1, ops: 0, stopHome: prog.some(isInf), home: false, bump: false, trace };
+  let halt: 'home' | 'stop' | null = null;
+  try {
+    execRange(cx, 0, prog.length);
+  } catch (e) {
+    if (!(e instanceof Halt)) throw e;
+    halt = e.why;
+  }
+  if (halt === 'stop') return { state: null, halt, bump: cx.bump };
+  return { state: { pos: cx.pos, dir: cx.dir, hunger: cx.hunger, got: cx.got }, halt, bump: cx.bump };
+}
+
+/** 1 回実行する。体力 0 のとき、または止まらない（止め役で止まった）とき null */
+export const run = (L: Level, s: State, prog: readonly Card[], trace?: Step[]): State | null => runEx(L, s, prog, trace).state;
 
 /** 物 i が今も盤に残っているか（まだ拾っていない、かつ 2 択の相手も拾っていない） */
 export const itemLeft = (L: Level, got: number, i: number): boolean => !(got & ((1 << i) | L.excl[i]!));

@@ -1,4 +1,4 @@
-import { type Card, type Level, type State, type Step, CARD_NAME, compile, handOf, initialState, isClear, isInf, isLoop, itemLeft, run } from '../../engine.ts';
+import { type Card, type Level, type State, type Step, CARD_NAME, checkRange, compile, handCard, handOf, initialState, isCheck, isClear, isInf, itemLeft, nextForm, placedForm, run, runEx } from '../../engine.ts';
 import { ALL_LEVELS, getLevel, nextLevelId } from '../../levels.ts';
 import { type Node, nextProgram, solve } from '../../solver.ts';
 import { cardHtml, cardItemArt, catArt, homeArt, loadArt, rockArt } from '../art.ts';
@@ -11,9 +11,13 @@ const SVGNS = 'http://www.w3.org/2000/svg';
 const PAD = 10;
 /** 段差 1 段ぶんの持ち上げ（マスの大きさに対する割合） */
 const LIFT = 0.16;
-/** 床の色（0: 平地、1: 段差。段差は 1 段だけ） */
-const TOP = ['#f4ead6', '#cfe3b4'];
-const SIDE = ['#d9c7a6', '#a9c48e'];
+/** 床の色（0: 平地、1〜3: 段の高さ。高いほど濃い緑） */
+const TOP = ['#f4ead6', '#d4e8b8', '#b4d792', '#93c271'];
+const SIDE = ['#d9c7a6', '#adc791', '#8fb070', '#719853'];
+/** ドラッグと見なす指の移動（px） */
+const DRAG_PX = 7;
+/** ∞ の並びの 1 歩の速さ（ms）。止めるまで同じ速さで回り続ける */
+const INF_MS = 170;
 const reduced = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const encode = (runs: Card[][]): string => runs.map((p) => p.join('.')).join('|');
@@ -61,24 +65,27 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     hints = saved.h;
   }
   const hand = (): Card[] => handOf(L, cur);
-  /** ループのカード（手札の何枚目か）に選んだ回数。×2・×3・∞ */
-  const loopSel = new Map<number, Card>();
-  /** 並べたカードの、実際の形（ループは選んだ回数の X2・X3・IN） */
-  const shown = (i: number): Card => (hand()[i] === 'LP' ? (loopSel.get(i) ?? 'X2') : hand()[i]!);
+  /** ループ・チェックのカード（手札の何枚目か）に選んだ数。ループは ×2・×3・∞、チェックは 1・2・3 */
+  const form = new Map<number, Card>();
+  /** 並べたカードの、実際の形 */
+  const shown = (i: number): Card => {
+    const c = hand()[i]!;
+    return c === 'LP' || c === 'CK' ? (form.get(i) ?? placedForm(c)) : c;
+  };
   /** 列の並び（カード） */
   const prog = (): Card[] => row.map(shown);
   const restoreRow = (p: Card[]): void => {
     const h = hand();
     const used = new Set<number>();
     row = [];
-    loopSel.clear();
+    form.clear();
     for (const c of p) {
-      const want: Card = isLoop(c) ? 'LP' : c;
+      const want = handCard(c);
       const i = h.findIndex((x, k) => x === want && !used.has(k));
       if (i < 0) continue;
       used.add(i);
       row.push(i);
-      if (isLoop(c)) loopSel.set(i, c);
+      if (want !== c) form.set(i, c);
     }
   };
   if (hist.length) restoreRow(hist.at(-1)!.prog);
@@ -218,21 +225,41 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   };
 
   // ---- 列と手札 ----
-  const drawDeck = (active = -1): void => {
+  /** ドラッグ中の見た目（列に入れたときの並びを先に見せる） */
+  let preview: { row: number[]; at: number } | null = null;
+  /** 実行中の見た目: 動いているカードの位置と、その様子 */
+  let act: { k: number; cls: string } | null = null;
+  const drawDeck = (): void => {
     const h = hand();
     const slots = h.length;
+    const r = preview ? preview.row : row;
+    const p = r.map(shown);
+    // チェックが守る範囲（赤く光らせる）
+    const guarded = new Set<number>();
+    p.forEach((_, k) => {
+      for (const j of checkRange(p, k)) guarded.add(j);
+    });
     let ph = '';
     for (let k = 0; k < slots; k++) {
-      const i = row[k];
-      if (i === undefined) ph += `<span class="slot empty" role="listitem"></span>`;
-      else ph += `<button class="slot card${k === active ? ' on' : ''}" type="button" data-k="${k}" aria-label="${CARD_NAME[shown(i)]}（${h[i] === 'LP' ? '押すと回数が変わる' : 'はずす'}）">${cardHtml(shown(i))}</button>`;
+      const i = r[k];
+      if (i === undefined) {
+        ph += `<span class="slot empty" role="listitem"></span>`;
+        continue;
+      }
+      const c = shown(i);
+      const cls = ['slot', 'card'];
+      if (guarded.has(k)) cls.push('in-check');
+      if (preview && k === preview.at) cls.push('ghost');
+      if (act && act.k === k) cls.push(act.cls);
+      const tip = nextForm(c) ? '押すと数が変わる・ドラッグで動かす' : 'ドラッグで動かす・外す';
+      ph += `<button class="${cls.join(' ')}" type="button" data-k="${k}" aria-label="${CARD_NAME[c]}（${tip}）">${cardHtml(c)}</button>`;
     }
     progEl.innerHTML = ph;
     progEl.style.setProperty('--n', String(slots));
     let hh = '';
     h.forEach((c, i) => {
-      const used = row.includes(i);
-      hh += `<button class="hcard card${used ? ' used' : ''}${fresh.has(i) ? ' new' : ''}" type="button" data-i="${i}" ${used ? 'disabled' : ''} aria-label="${CARD_NAME[c]}">${cardHtml(c)}</button>`;
+      const used = r.includes(i);
+      hh += `<button class="hcard card${used ? ' used' : ''}${fresh.has(i) ? ' new' : ''}" type="button" data-i="${i}" ${used ? 'disabled' : ''} aria-label="${CARD_NAME[c]}（ドラッグして上の列に置く）">${cardHtml(c)}</button>`;
     });
     handEl.innerHTML = hh;
     handEl.style.setProperty('--n', String(h.length));
@@ -243,39 +270,48 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     belly.innerHTML = n > 0 ? Array.from({ length: Math.min(n, 9) }, () => '<span class="belly-dot"></span>').join('') + `<span class="stat-num">${n}</span>` : '<span class="stat-num empty">0</span>';
     q<HTMLButtonElement>('.undo-btn').disabled = busy || hist.length === 0;
     q<HTMLButtonElement>('.retry-btn').disabled = busy || hist.length === 0;
-    goBtn.disabled = busy || row.length === 0 || cur.hunger <= 0 || isClear(L, cur);
+    goBtn.textContent = busy ? '止める' : '実行';
+    goBtn.classList.toggle('stop', busy);
+    goBtn.disabled = busy ? false : row.length === 0 || cur.hunger <= 0 || isClear(L, cur);
     q<HTMLButtonElement>('.hint-btn').disabled = busy || isClear(L, cur);
   };
   const persist = (): void => deps.store.setProgress(level.id, { a: encode(hist.map((x) => x.prog)), h: hints });
 
   // ---- 実行 ----
+  /** 実行中の回（止めるとき元に戻すため） */
+  let running: { before: State; p: Card[] } | null = null;
+  let tickId = 0;
   const execute = (): void => {
     if (busy) return;
     const p = prog();
     if (!p.length || cur.hunger <= 0) return;
     const before = cur;
     const trace: Step[] = [];
-    const after = run(L, cur, p, trace);
-    if (!after) {
-      // 無限ループが家に着けないまま同じ所に戻る。動かさず、体力も減らさない
-      sfx.bump();
-      toast('止まらない並びです。家に着けません');
-      return;
-    }
+    const res = runEx(L, cur, p, trace);
     busy = true;
+    running = { before, p };
     fresh = new Set();
-    const ms = fast ? 40 : Math.max(40, Math.min(300, 3600 / Math.max(1, trace.length)));
+    // ∞ は止めるまで同じ速さで回る。そうでなければ全体が 3.6 秒ほどに収まる速さ
+    const inf = p.some(isInf);
+    const ms = fast ? 40 : inf ? INF_MS : Math.max(40, Math.min(300, 3600 / Math.max(1, trace.length)));
     cur = { ...before, hunger: before.hunger - 1 };
     drawStatus();
     sfx.resetSteps();
     let i = 0;
     const tick = (): void => {
-      if (i >= trace.length) return finish(before, p, after);
+      if (i >= trace.length) {
+        act = null;
+        if (res.state) return finish(before, p, res.state);
+        // 止め役（100 周しても家に着かない）。体力は減らさずに元に戻す
+        cancelRun('100回くり返しても着かないので止めました（体力は減りません）');
+        return;
+      }
       const st = trace[i]!;
-      drawDeck(st.i);
+      act = { k: st.i, cls: st.kind === 'skip' ? 'skipped' : st.kind === 'check' ? (st.hit ? 'on hit' : 'on miss') : 'on' };
+      drawDeck();
       placeCat(st.pos, st.dir, true);
-      if (st.kind === 'check') {
-        // チェックは動かない（条件が合わなければ、後ろの命令は飛ばされる）
+      if (st.kind === 'check' || st.kind === 'skip' || st.kind === 'loop') {
+        // 動かない（チェックが外れたら後ろのカードは飛ばされる）
       } else if (st.kind === 'bump') {
         bounce('bump');
         sfx.bump();
@@ -303,11 +339,34 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       cur = { ...cur, hunger: st.hunger };
       drawStatus();
       i++;
-      later(tick, st.kind === 'check' ? ms * 0.4 : ms);
+      const wait = st.kind === 'skip' || st.kind === 'loop' ? ms * 0.35 : st.kind === 'check' ? ms * 0.5 : ms;
+      tickId = window.setTimeout(() => {
+        timers.delete(tickId);
+        if (!disposed && running) tick();
+      }, wait);
+      timers.add(tickId);
     };
-    later(tick, 120);
+    tickId = window.setTimeout(() => {
+      timers.delete(tickId);
+      if (!disposed && running) tick();
+    }, 120);
+    timers.add(tickId);
+  };
+  /** 実行を途中で止める。猫・拾った物・体力をこの回の前に戻す（止めた回は数えない） */
+  const cancelRun = (msg: string): void => {
+    if (!running) return;
+    window.clearTimeout(tickId);
+    timers.delete(tickId);
+    cur = running.before;
+    running = null;
+    busy = false;
+    act = null;
+    sfx.back();
+    refresh();
+    toast(msg);
   };
   const finish = (before: State, p: Card[], after: State): void => {
+    running = null;
     const oldHand = handOf(L, before).length;
     hist.push({ s: before, prog: p });
     cur = after;
@@ -362,19 +421,27 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   };
   /** ヒント用。最初の状態から一度だけ解き、以後はその結果を使う */
   let solved: Map<number, Node> | null = null;
+  /** 作ったときの想定の並び（plan）。今までの実行がその通りなら、次の回を教える */
+  const plan = level.plan ?? [];
+  const onPlan = (k: number): boolean => k <= plan.length && hist.slice(0, k).every((x, j) => encode([x.prog]) === encode([plan[j]!]));
   const hint = (): void => {
     if (busy || isClear(L, cur)) return;
-    solved ??= solve(L, initialState(L)).memo;
-    let s = cur;
-    // おなかが尽きた・行き詰まったなら、届く所まで戻ってから教える
-    while (!nextProgram(L, s, solved) && hist.length) {
-      const last = hist.pop()!;
-      s = last.s;
+    let p: Card[] | null = null;
+    if (plan.length && hist.length < plan.length && onPlan(hist.length)) p = plan[hist.length]!;
+    if (!p) {
+      solved ??= solve(L, initialState(L)).memo;
+      p = nextProgram(L, cur, solved);
     }
-    cur = s;
-    const p = nextProgram(L, cur, solved);
+    if (!p && plan.length) {
+      // 体力が尽きた・行き詰まった: 想定の並びどおりの所まで戻ってから教える
+      while (hist.length && !(hist.length < plan.length && onPlan(hist.length))) hist.pop();
+      cur = initialState(L);
+      for (const x of hist) cur = run(L, cur, x.prog) ?? cur;
+      p = plan[hist.length]!;
+    }
     if (!p) return;
     hints++;
+    fresh = new Set();
     restoreRow(p);
     persist();
     sfx.hint();
@@ -387,6 +454,125 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   };
 
   // ---- 入力 ----
+  // カードはドラッグで置く・並べ替える・外す。置いたループ・チェックを押すと数が変わる。手札を押しても何も置かない。
+  type Drag = { from: 'hand' | 'row'; i: number; k: number; x0: number; y0: number; id: number; el: HTMLElement; ghost: HTMLElement | null };
+  let drag: Drag | null = null;
+  /** 列の上で離したら、何枚目に入るか（列の外なら -1） */
+  const dropIndex = (x: number, y: number, base: number[]): number => {
+    const box = progEl.getBoundingClientRect();
+    const m = 28;
+    if (x < box.left - m || x > box.right + m || y < box.top - m * 1.6 || y > box.bottom + m) return -1;
+    const cards = [...progEl.querySelectorAll<HTMLElement>('.slot')];
+    let at = 0;
+    for (let k = 0; k < base.length; k++) {
+      const r = cards[k]?.getBoundingClientRect();
+      if (r && x > r.left + r.width / 2) at = k + 1;
+    }
+    return at;
+  };
+  const onDown = (ev: PointerEvent): void => {
+    if (busy || !overlay.hidden || drag || ev.button > 0) return;
+    const el = ev.target as HTMLElement;
+    const hc = el.closest<HTMLElement>('.hcard');
+    const sl = el.closest<HTMLElement>('.slot.card');
+    if (hc && !hc.hasAttribute('disabled')) drag = { from: 'hand', i: Number(hc.dataset.i), k: -1, x0: ev.clientX, y0: ev.clientY, id: ev.pointerId, el: hc, ghost: null };
+    else if (sl) {
+      const k = Number(sl.dataset.k);
+      drag = { from: 'row', i: row[k]!, k, x0: ev.clientX, y0: ev.clientY, id: ev.pointerId, el: sl, ghost: null };
+    } else return;
+    ev.preventDefault();
+  };
+  const onMove = (ev: PointerEvent): void => {
+    if (!drag || ev.pointerId !== drag.id) return;
+    const dx = ev.clientX - drag.x0;
+    const dy = ev.clientY - drag.y0;
+    if (!drag.ghost) {
+      if (Math.hypot(dx, dy) < DRAG_PX) return;
+      // ドラッグ開始: 指についてくるカードを作る
+      const face = drag.el.querySelector('.card-face')!;
+      const r = drag.el.getBoundingClientRect();
+      const g = document.createElement('div');
+      g.className = 'drag-ghost';
+      g.style.width = `${r.width}px`;
+      g.style.height = `${r.height}px`;
+      g.style.setProperty('--card', `${r.width}px`);
+      g.innerHTML = cardHtml(drag.from === 'row' ? shown(drag.i) : hand()[drag.i]!);
+      void face;
+      document.body.appendChild(g);
+      drag.ghost = g;
+      fresh.delete(drag.i);
+      sfx.step();
+    }
+    const g = drag.ghost;
+    const r = drag.el.getBoundingClientRect();
+    g.style.transform = `translate(${ev.clientX - r.width / 2}px, ${ev.clientY - r.height * 0.7}px)`;
+    const base = drag.from === 'row' ? row.filter((_, k) => k !== drag!.k) : row;
+    const at = dropIndex(ev.clientX, ev.clientY, base);
+    const was = preview ? `${preview.at}` : 'x';
+    if (at < 0) {
+      // 列の外: 列から持ち出したカードは外す見た目
+      preview = drag.from === 'row' ? { row: base, at: -1 } : null;
+    } else {
+      const nr = [...base];
+      nr.splice(at, 0, drag.i);
+      preview = { row: nr, at };
+    }
+    if (was !== (preview ? `${preview.at}` : 'x') || at < 0) {
+      drawDeck();
+      // 持ち上げ中の手札は薄く見せる
+      handEl.querySelector<HTMLElement>(`.hcard[data-i="${drag.i}"]`)?.classList.add('lifting');
+    }
+  };
+  const endDrag = (ev: PointerEvent, cancel = false): void => {
+    if (!drag || ev.pointerId !== drag.id) return;
+    const d = drag;
+    drag = null;
+    if (!d.ghost) {
+      preview = null;
+      if (cancel) return;
+      // 指を動かさずに離した = タップ
+      if (d.from === 'row') {
+        const nx = nextForm(shown(d.i));
+        if (nx) {
+          form.set(d.i, nx);
+          sfx.step();
+          drawDeck();
+          drawStatus();
+        } else wiggle(d.el);
+      } else {
+        wiggle(d.el);
+        toast('カードは上の列までドラッグして置きます');
+      }
+      return;
+    }
+    d.ghost.remove();
+    const base = d.from === 'row' ? row.filter((_, k) => k !== d.k) : row;
+    const at = cancel ? -1 : dropIndex(ev.clientX, ev.clientY, base);
+    preview = null;
+    if (at >= 0) {
+      const nr = [...base];
+      nr.splice(at, 0, d.i);
+      row = nr;
+      if (d.from === 'hand') {
+        const c = hand()[d.i]!;
+        if (c === 'LP' || c === 'CK') form.set(d.i, placedForm(c));
+      }
+      sfx.step();
+    } else if (d.from === 'row' && !cancel) {
+      row = base;
+      form.delete(d.i);
+      sfx.back();
+    }
+    drawDeck();
+    drawStatus();
+  };
+  const wiggle = (el: HTMLElement): void => {
+    el.classList.remove('wiggle');
+    void el.offsetWidth;
+    el.classList.add('wiggle');
+  };
+  const onUp = (ev: PointerEvent): void => endDrag(ev);
+  const onCancel = (ev: PointerEvent): void => endDrag(ev, true);
   const onClick = (ev: Event): void => {
     const el = ev.target as HTMLElement;
     if (el.closest('.back-btn')) return deps.go({ screen: 'home' });
@@ -398,55 +584,18 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       return reset();
     }
     if (el.closest('.select-btn')) return deps.go({ screen: 'select' });
-    if (busy || !overlay.hidden) return;
-    const hc = el.closest<HTMLElement>('.hcard');
-    if (hc && !hc.hasAttribute('disabled')) {
-      const i = Number(hc.dataset.i);
-      // ∞ の後ろには置けない（そこから先は動かないため）
-      if (row.some((k) => isInf(shown(k)))) {
-        toast('∞ のループは列の最後に置きます');
-        return;
-      }
-      if (!row.includes(i) && row.length < hand().length) {
-        row.push(i);
-        if (hand()[i] === 'LP') loopSel.set(i, 'X2');
-        fresh.delete(i);
-        sfx.step();
-        drawDeck();
-        drawStatus();
-      }
-      return;
-    }
-    const sl = el.closest<HTMLElement>('.slot.card');
-    if (sl) {
-      const k = Number(sl.dataset.k);
-      const hi = row[k]!;
-      // ループは押すたびに ×2 → ×3 → ∞ → 外す
-      if (hand()[hi] === 'LP' && loopSel.get(hi) !== 'IN') {
-        const nx: Card = loopSel.get(hi) === 'X3' ? 'IN' : 'X3';
-        if (nx === 'IN' && k !== row.length - 1) {
-          toast('∞ のループは列の最後に置きます');
-          return;
-        }
-        loopSel.set(hi, nx);
-        sfx.step();
-        drawDeck();
-        drawStatus();
-        return;
-      }
-      loopSel.delete(hi);
-      row.splice(k, 1);
-      sfx.back();
-      drawDeck();
-      drawStatus();
-      return;
-    }
-    if (el.closest('.go-btn')) return execute();
+    if (!overlay.hidden) return;
+    if (el.closest('.go-btn')) return busy ? cancelRun('止めました（体力は減りません）') : execute();
+    if (busy) return;
     if (el.closest('.undo-btn')) return undo();
     if (el.closest('.retry-btn')) return reset();
     if (el.closest('.hint-btn')) return hint();
   };
   root.addEventListener('click', onClick);
+  root.addEventListener('pointerdown', onDown);
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onCancel);
   const ro = new ResizeObserver(() => layout());
   ro.observe(wrap);
   loadArt(() => !disposed && drawBoard());
@@ -458,5 +607,10 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     for (const id of timers) window.clearTimeout(id);
     ro.disconnect();
     root.removeEventListener('click', onClick);
+    root.removeEventListener('pointerdown', onDown);
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onCancel);
+    drag?.ghost?.remove();
   };
 }

@@ -1,14 +1,14 @@
 // 全探索。実行のたびに体力が 1 ずつ減るので、状態のつながりに輪はできない。
-import { type Card, type Level, type State, LOOP_CHOICES, MAX_EXPANDED, STEP, TURN, handOf, isCheck, isClear, isInf, isLoop, isTurn, key, loopTimes, obstacleAhead, run, target } from './engine.ts';
+import { type Card, type Ctx, type Level, type State, CHECK_CHOICES, Halt, LOOP_CHOICES, checkCount, execCard, execRange, handOf, isCheck, isClear, isInf, isLoop, isTurn, key, loopTimes, obstacleAhead, run } from './engine.ts';
 
 const progCache = new Map<string, Card[][]>();
 
-/** 手札の札の種類ごとに、並びに置ける形（ループは回数を選んだ ×2・×3・∞ の 3 通り）を数える */
+/** 手札の札の種類ごとに、並びに置ける形（ループは ×2・×3・∞、チェックは 1・2・3 枚の 3 通り）を数える */
 function kindsOf(hand: readonly Card[]): { forms: Card[]; stock: number }[] {
-  return [...new Set(hand)].sort().map((c) => ({ forms: c === 'LP' ? LOOP_CHOICES : [c], stock: hand.filter((x) => x === c).length }));
+  return [...new Set(hand)].sort().map((c) => ({ forms: c === 'LP' ? LOOP_CHOICES : c === 'CK' ? CHECK_CHOICES : [c], stock: hand.filter((x) => x === c).length }));
 }
 
-/** 手札から作れる並び（同じ並びは 1 つに数える）。長さ 1〜手札の枚数。∞ の後ろには置かない。 */
+/** 手札から作れる並び（同じ並びは 1 つに数える）。長さ 1〜手札の枚数。 */
 export function programsOf(hand: readonly Card[]): Card[][] {
   const k = [...hand].sort().join(',');
   const hit = progCache.get(k);
@@ -19,7 +19,6 @@ export function programsOf(hand: readonly Card[]): Card[][] {
   const cur: Card[] = [];
   const rec = (): void => {
     if (cur.length > 0) out.push(cur.slice());
-    if (cur.length > 0 && isInf(cur[cur.length - 1]!)) return;
     for (let i = 0; i < kinds.length; i++) {
       if (left[i] === 0) continue;
       left[i]!--;
@@ -62,105 +61,56 @@ export interface Solved {
 }
 
 // ---- 並びを全部試す（前から 1 枚ずつ足す木をたどる。共通の頭は 1 回しか動かさない） ----
-const BUF: Card[] = new Array(MAX_EXPANDED);
-/** チェックの命令が守る命令の数（ループで閉じたあとの値。開いている間は -1） */
-const BUFN: number[] = new Array(MAX_EXPANDED).fill(0);
-let sPos = 0, sDir = 0, sGot = 0, sHun = 0, sBump = false;
-/** BUF[from..to) の命令を、今の (sPos, sDir, sGot, sHun) から動かす。stopHome なら家に着いた瞬間に true を返す */
-function exec(L: Level, from: number, to: number, stopHome = false): boolean {
-  for (let i = from; i < to; i++) {
-    const card = BUF[i]!;
-    if (isCheck(card)) {
-      if (!obstacleAhead(L, sPos, sDir)) i += BUFN[i]!;
-      continue;
-    }
-    const t = TURN[card];
-    if (t) sDir = (sDir + t) & 3;
-    else {
-      const nx = target(L, sPos, (sDir + STEP[card]) & 3, card);
-      if (nx >= 0) {
-        sPos = nx;
-        const it = L.itemAt[sPos]!;
-        if (it >= 0 && !(sGot & ((1 << it) | L.excl[it]!))) sGot |= 1 << it;
-        if (stopHome && sPos === L.home) return true;
-      } else sBump = true;
-    }
-  }
-  return false;
-}
+// 1 回目の通り（ループで繰り返す前）の様子を持って木を下る。ループが来たら頭から繰り返し（execRange）、
+// ∞ は家に着くか止め役まで回す。結果は engine の run() と同じ（scripts/rules-test.ts で確かめる）。
 
-/** ∞: BUF[0..len) を家に着くまで繰り返す。着けるなら true（結果は sPos…）、止まらないなら false */
-function execInf(L: Level, len: number, pos: number, dir: number, got: number, hun: number): boolean {
-  if (len === 0) return false;
-  const seen = new Set<number>();
-  sPos = pos; sDir = dir; sGot = got; sHun = hun; sBump = false;
-  for (;;) {
-    const k = (sGot * 4 + sDir) * 256 + sPos;
-    if (seen.has(k)) return false;
-    seen.add(k);
-    if (exec(L, 0, len, true)) return true;
-  }
-}
-
-/** 手札で作れる並びを全部（同じ並びは 1 回）実行し、結果を cb に渡す。run() と同じ結果になる。 */
-export function forEachRun(L: Level, s: State, hand: readonly Card[], cb: (prog: readonly Card[], n: State, bumped: boolean) => void): void {
+/**
+ * 手札で作れる並びを全部（同じ並びは 1 回）実行し、結果を cb に渡す。
+ * n が null の並びは止まらない（止め役で止まる）並び。bumped はその回に空振りがあったか。
+ */
+export function forEachRun(L: Level, s: State, hand: readonly Card[], cb: (prog: readonly Card[], n: State | null, bumped: boolean) => void): void {
   if (s.hunger <= 0) return;
   const kinds = kindsOf(hand);
   const left = kinds.map((x) => x.stock);
   const prog: Card[] = [];
-  // open: まだ閉じていないチェック（BUF の位置）。skip: 条件が合わず、次のループまで飛ばしている
-  const rec = (len: number, pos: number, dir: number, got: number, hun: number, bump: boolean, open: number[], skip: boolean): void => {
+  const hun = s.hunger - 1;
+  const cx: Ctx = { L, prog, pos: 0, dir: 0, got: 0, hunger: hun, ops: 0, stopHome: false, home: false, bump: false };
+  const homeState = (got: number, dir: number): State => ({ pos: L.home, dir, hunger: hun, got });
+  // halt: 0 まだ動く / 1 家に着いて止まった / 2 止まらない
+  const rec = (pos: number, dir: number, got: number, skip: number, home: boolean, bump: boolean, hasIN: boolean, halt: number): void => {
+    const len = prog.length;
     for (let i = 0; i < kinds.length; i++) {
       if (left[i] === 0) continue;
       left[i]!--;
       for (const c of kinds[i]!.forms) {
         prog.push(c);
-        sPos = pos; sDir = dir; sGot = got; sHun = hun; sBump = bump;
-        if (isLoop(c)) {
-          // ループが来たら開いているチェックを閉じ、前の命令全部を写す
-          for (const k of open) BUFN[k] = len - k - 1;
-          if (isInf(c)) {
-            if (execInf(L, len, s.pos, s.dir, s.got, s.hunger - 1)) cb(prog, { pos: sPos, dir: sDir, hunger: sHun, got: sGot }, false);
-          } else {
-            let nlen = len;
-            const times = loopTimes(c);
-            for (let k = 1; k < times && nlen < MAX_EXPANDED; k++)
-              for (let j = 0; j < len && nlen < MAX_EXPANDED; j++) {
-                BUFN[nlen] = BUFN[j]!;
-                BUF[nlen++] = BUF[j]!;
-              }
-            exec(L, len, nlen);
-            const p2 = sPos, d2 = sDir, g2 = sGot, h2 = sHun, b2 = sBump;
-            cb(prog, { pos: p2, dir: d2, hunger: h2, got: g2 }, b2);
-            rec(nlen, p2, d2, g2, h2, b2, [], false);
-          }
-          for (const k of open) BUFN[k] = -1;
-        } else {
-          let nlen = len;
-          let open2 = open;
-          let skip2 = skip;
-          if (len < MAX_EXPANDED) {
-            BUF[nlen] = c;
-            if (isCheck(c)) {
-              BUFN[nlen] = -1;
-              open2 = [...open, nlen];
-              nlen++;
-              if (!skip && !obstacleAhead(L, sPos, sDir)) skip2 = true;
-            } else {
-              nlen++;
-              if (!skip) exec(L, len, nlen);
+        let p2 = pos, d2 = dir, g2 = got, s2 = 0, h2 = home, b2 = bump, in2 = hasIN || isInf(c), t2 = halt;
+        if (t2 === 0) {
+          if (in2 && h2) t2 = 1; // ∞ のある並びで、もう家を通っていた: そこで止まっている
+          else if (skip > 0) s2 = skip - 1;
+          else if (isCheck(c)) s2 = obstacleAhead(L, pos, dir) ? 0 : checkCount(c);
+          else {
+            cx.pos = pos; cx.dir = dir; cx.got = got; cx.home = home; cx.bump = bump; cx.ops = 0; cx.stopHome = in2;
+            try {
+              if (isLoop(c) && !isInf(c)) for (let k = 1; k < loopTimes(c); k++) execRange(cx, 0, len);
+              else execCard(cx, len);
+            } catch (e) {
+              if (!(e instanceof Halt)) throw e;
+              t2 = e.why === 'home' ? 1 : 2;
             }
+            p2 = cx.pos; d2 = cx.dir; g2 = cx.got; h2 = cx.home; b2 = cx.bump;
           }
-          const p2 = sPos, d2 = sDir, g2 = sGot, h2 = sHun, b2 = sBump;
-          cb(prog, { pos: p2, dir: d2, hunger: h2, got: g2 }, b2);
-          rec(nlen, p2, d2, g2, h2, b2, open2, skip2);
         }
+        if (t2 === 2) cb(prog, null, b2);
+        else if (t2 === 1) cb(prog, homeState(g2, d2), b2);
+        else cb(prog, { pos: p2, dir: d2, hunger: hun, got: g2 }, b2);
+        rec(p2, d2, g2, s2, h2, b2, in2, t2);
         prog.pop();
       }
       left[i]!++;
     }
   };
-  rec(0, s.pos, s.dir, s.got, s.hunger - 1, false, [], false);
+  rec(s.pos, s.dir, s.got, 0, false, false, false, 0);
 }
 
 export function solve(L: Level, s0: State, opts: SolveOpts = {}): Solved {
@@ -178,6 +128,7 @@ export function solve(L: Level, s0: State, opts: SolveOpts = {}): Solved {
     let total = 0;
     forEachRun(base, s, hand, (prog, n, bumped) => {
       total++;
+      if (!n) return;
       if (opts.allow && !opts.allow(prog, bumped, hand)) return;
       const kk = key(n);
       const d = dest.get(kk);
@@ -212,6 +163,7 @@ export function nextProgram(L: Level, s: State, memo: Map<number, Node> = solve(
   let best: Card[] | null = null;
   let bestMin = Infinity;
   forEachRun(L, s, handOf(L, s), (prog, n) => {
+    if (!n) return;
     const sub = isClear(L, n) ? 0 : n.hunger <= 0 ? Infinity : (memo.get(key(n))?.min ?? Infinity);
     if (sub < bestMin || (sub === bestMin && best && prog.length < best.length)) {
       bestMin = sub;

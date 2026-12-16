@@ -8,8 +8,7 @@
     "dev": "vite --port 5461 --strictPort",
     "build": "tsc --noEmit && vite build",
     "test": "node --experimental-strip-types scripts/rules-test.ts && node --experimental-strip-types scripts/audit.ts",
-    "levels": "node --experimental-strip-types scripts/build-levels.ts --stages 20 --dir build20 --apply",
-    "levels:full": "node --experimental-strip-types scripts/build-levels.ts --stages 100 --apply",
+    "levels": "node --experimental-strip-types scripts/build2.ts --all 150 4 && node --experimental-strip-types scripts/build2.ts --pick",
     "icons": "node scripts/build-icons.mjs",
     "deploy": "node scripts/deploy-pages.mjs",
     "art": "node scripts/slice-art.mjs"

@@ -12,3 +12,4 @@ assets-src/
 .dev.tmp.log
 .claude/
 build/
+build2/
