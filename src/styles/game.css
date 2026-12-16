@@ -132,7 +132,7 @@
   line-height: 1;
 }
 .k-J { border-color: #e08a3c; color: #b4621c; box-shadow: 0 2px 0 #c97326; }
-.k-CK { border-color: #d9667e; color: #b13c58; box-shadow: 0 2px 0 #c24f6b; }
+.k-CK, .k-C1, .k-C2, .k-C3 { border-color: #d9667e; color: #b13c58; box-shadow: 0 2px 0 #c24f6b; }
 .k-LP, .k-X2, .k-X3, .k-IN { border-color: #3fa98a; color: #217a60; box-shadow: 0 2px 0 #2f8f73; }
 /* 向きを変えるカードは青、進むカードは紫（前進・右へ・左へ・後ろへ） */
 .k-R, .k-L, .k-U { border-color: #5b9bd5; color: #2f6aa3; box-shadow: 0 2px 0 #4682bb; }
@@ -296,8 +296,8 @@
 
 /* チェックが守るカード: チェックと同じ赤で、やわらかく光らせる */
 .slot.in-check .card-face {
-  background: #fff1f3;
-  box-shadow: 0 2px 0 #c24f6b, 0 0 0 3px rgb(217 102 126 / 0.28), 0 0 12px rgb(217 102 126 / 0.45);
+  background: #ffe9ee;
+  box-shadow: 0 2px 0 #c24f6b, 0 0 0 3px rgb(217 102 126 / 0.38), 0 0 14px rgb(217 102 126 / 0.6);
 }
 .slot.in-check::before {
   content: '';
@@ -307,7 +307,7 @@
   bottom: -5px;
   height: 4px;
   border-radius: 2px;
-  background: rgb(217 102 126 / 0.45);
+  background: rgb(217 102 126 / 0.6);
 }
 /* ドラッグ */
 .slot,
