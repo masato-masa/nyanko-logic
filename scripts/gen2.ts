@@ -77,6 +77,8 @@ export interface Spec {
   needLoop?: boolean;
   /** 手札の合計（盤のカードも含む）の上限 */
   maxCards: number;
+  /** おためし（2026-12-17）: 向きを変えるカードを回転（RT → TR・TB・TL）にする。横へ進むカードのひな形は使わない */
+  rotate?: boolean;
 }
 
 type Cell = undefined | number;
@@ -106,9 +108,9 @@ function walkRun(W: Walk, prog: Card[], runIdx: number, rng: Rng, open: number, 
     if (v !== undefined) return v;
     const h0 = cur();
     let nv: Cell;
-    if (why === 'jump') nv = h0 < 3 && rng() < 0.85 ? h0 + 1 : -1;
+    if (why === 'jump') nv = h0 < 1 && rng() < 0.85 ? h0 + 1 : -1;
     else if (rng() < open) nv = heights && h0 > 0 && rng() < 0.25 ? h0 - 1 : h0;
-    else nv = heights && h0 < 3 && rng() < (why === 'look' ? 0.4 : 0.3) ? h0 + 1 : -1;
+    else nv = heights && h0 < 1 && rng() < (why === 'look' ? 0.4 : 0.3) ? h0 + 1 : -1;
     W.grid[r]![c] = nv;
     return nv;
   };
@@ -130,9 +132,9 @@ function walkRun(W: Walk, prog: Card[], runIdx: number, rng: Rng, open: number, 
   let acts = 0;
   const act = (x: Card): void => {
     if (++acts > 400) throw new Stop('long');
-    if (x === 'R') W.dir = (W.dir + 1) % 4;
-    else if (x === 'L') W.dir = (W.dir + 3) % 4;
-    else if (x === 'U') W.dir = (W.dir + 2) % 4;
+    if (x === 'R' || x === 'TR') W.dir = (W.dir + 1) % 4;
+    else if (x === 'L' || x === 'TL') W.dir = (W.dir + 3) % 4;
+    else if (x === 'U' || x === 'TB') W.dir = (W.dir + 2) % 4;
     else {
       const side = x === 'MR' ? 1 : x === 'ML' ? 3 : x === 'MB' ? 2 : 0;
       const [r, c] = ahead(side);
@@ -188,7 +190,7 @@ function walkRun(W: Walk, prog: Card[], runIdx: number, rng: Rng, open: number, 
   return 'ok';
 }
 
-const COUNT_CAP: Partial<Record<Card, number>> = { LP: 2, CK: 2 };
+const COUNT_CAP: Partial<Record<Card, number>> = { LP: 2, CK: 2, RT: 3 };
 
 /** 回ごとの並びから手札（ループ・チェックは LP・CK にまとめ、回ごとの最多の枚数） */
 function handFor(progs: Card[][]): Card[] {
@@ -219,7 +221,10 @@ export function makeCandidate(spec: Spec, rng: Rng): Cand | null {
   const tpls = spec.runs.map((xs) => TEMPLATES[pick(rng, xs)]!);
   const heights = tpls.some((t) => t.heights);
   // 回ごとに ×2・×3 を選ぶ（同じ回の中は同じ数）
-  const progs = tpls.map((t) => t.make({ ...ctx, n: rng() < 0.5 ? 'X2' : 'X3' }));
+  // おためしの面は、右・左・後ろを向くカードを回転のカード（の向き）に置きかえる
+  const ROT: Partial<Record<Card, Card>> = { R: 'TR', L: 'TL', U: 'TB' };
+  const conv = (p: Card[]): Card[] => (spec.rotate ? p.map((c) => ROT[c] ?? c) : p);
+  const progs = tpls.map((t) => conv(t.make({ ...ctx, n: rng() < 0.5 ? 'X2' : 'X3' })));
   if (tpls.slice(0, -1).some((t) => t.inf)) return rej(220);
   // 歩きながら盤を決める
   const grid: Cell[][] = Array.from({ length: h }, () => Array<Cell>(w).fill(undefined));
@@ -251,7 +256,7 @@ export function makeCandidate(spec: Spec, rng: Rng): Cand | null {
       if (!free(W.dir)) {
         const turns = ([[ctx.t, ctx.t === 'R' ? 1 : 3], [ctx.o, ctx.o === 'R' ? 1 : 3], ['U', 2]] as [Card, number][]).filter(([, q]) => free((W.dir + q) % 4));
         if (!turns.length) return 0;
-        progs[k] = [turns[0]![0], ...progs[k]!];
+        progs[k] = conv([turns[0]![0], ...progs[k]!]);
       }
     }
     const last = k === progs.length - 1;
@@ -274,7 +279,7 @@ export function makeCandidate(spec: Spec, rng: Rng): Cand | null {
       if (a > 0) {
         W = clone(saved);
         tpls[k] = TEMPLATES[pick(rng, spec.runs[k]!.filter((x) => heights || !TEMPLATES[x]!.heights))]!;
-        progs[k] = tpls[k]!.make({ ...ctx, n: rng() < 0.5 ? 'X2' : 'X3' });
+        progs[k] = conv(tpls[k]!.make({ ...ctx, n: rng() < 0.5 ? 'X2' : 'X3' }));
       }
       why = tryRun(k);
       if (why < 0) break;

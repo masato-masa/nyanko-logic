@@ -1,11 +1,11 @@
 // 全探索。実行のたびに体力が 1 ずつ減るので、状態のつながりに輪はできない。
-import { type Card, type Ctx, type Level, type State, CHECK_CHOICES, Halt, LOOP_CHOICES, checkCount, execCard, execRange, handOf, isCheck, isClear, isInf, isLoop, isTurn, key, loopTimes, obstacleAhead, run } from './engine.ts';
+import { type Card, type Ctx, type Level, type State, Halt, checkCount, formsOf, execCard, execRange, handOf, isCheck, isClear, isInf, isLoop, isTurn, key, loopTimes, obstacleAhead, run } from './engine.ts';
 
 const progCache = new Map<string, Card[][]>();
 
 /** 手札の札の種類ごとに、並びに置ける形（ループは ×2・×3・∞、チェックは 1・2・3 枚の 3 通り）を数える */
 function kindsOf(hand: readonly Card[]): { forms: Card[]; stock: number }[] {
-  return [...new Set(hand)].sort().map((c) => ({ forms: c === 'LP' ? LOOP_CHOICES : c === 'CK' ? CHECK_CHOICES : [c], stock: hand.filter((x) => x === c).length }));
+  return [...new Set(hand)].sort().map((c) => ({ forms: formsOf(c), stock: hand.filter((x) => x === c).length }));
 }
 
 /** 手札から作れる並び（同じ並びは 1 つに数える）。長さ 1〜手札の枚数。 */

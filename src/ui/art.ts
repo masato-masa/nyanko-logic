@@ -65,11 +65,17 @@ export function cardIcon(c: Card): string {
     case 'MB':
       return S('<path d="M12 4 V19"/><path d="M6 13 L12 19 L18 13"/>');
     case 'U':
+    case 'TB':
       return S('<path d="M8 20 V10 a4 4 0 0 1 8 0 V16"/><path d="M12 12 L16 16.5 L20 12"/>');
     case 'R':
+    case 'TR':
       return S('<path d="M7 20 V12 a4 4 0 0 1 4 -4 H18"/><path d="M14 4 L18 8 L14 12"/>');
     case 'L':
+    case 'TL':
       return S('<path d="M17 20 V12 a4 4 0 0 0 -4 -4 H6"/><path d="M10 4 L6 8 L10 12"/>');
+    // 回転（おためし）: 手札の元の絵。並べると向きの矢印になる
+    case 'RT':
+      return S('<path d="M19 12 a7 7 0 1 1 -2.1 -5"/><path d="M18 2.5 V7.5 H13"/>');
     case 'J':
       return S('<path d="M4 19 Q12 -2 20 19"/><path d="M15 16 L20 19 L21 13.5"/>');
     // ループ（回数は ×2・×3・∞ から選ぶ。絵は同じで、回数は下の文字で見せる）
@@ -86,7 +92,7 @@ export function cardIcon(c: Card): string {
       return S('<path d="M4.5 12.5 L10 18 L19.5 6.5"/>');
   }
 }
-const LABEL: Partial<Record<Card, string>> = { X2: '×2', X3: '×3', IN: '∞', LP: '×N', C1: '1', C2: '2', C3: '3', CK: 'N' };
+const LABEL: Partial<Record<Card, string>> = { X2: '×2', X3: '×3', IN: '∞', LP: '×N', C1: '1', C2: '2', C3: '3', CK: 'N', TR: '右', TB: '後', TL: '左' };
 export const cardLabel = (c: Card): string => LABEL[c] ?? '';
 /** カード 1 枚の HTML（手札・並び・ヘルプで共通） */
 export const cardHtml = (c: Card, extra = ''): string =>

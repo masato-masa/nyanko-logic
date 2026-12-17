@@ -1,5 +1,5 @@
-import { type Card, type Level, type State, type Step, CARD_NAME, checkCount, compile, handCard, handOf, initialState, isCheck, isClear, isInf, itemLeft, nextForm, placedForm, run, runEx } from '../../engine.ts';
-import { ALL_LEVELS, getLevel, nextLevelId } from '../../levels.ts';
+import { type Card, type Level, type State, type Step, CARD_NAME, checkCount, compile, handCard, handOf, hasForms, initialState, isCheck, isClear, isInf, itemLeft, nextForm, placedForm, run, runEx } from '../../engine.ts';
+import { getLevel, isTrial, levelNo, nextLevelId } from '../../levels.ts';
 import { type Node, nextProgram, solve } from '../../solver.ts';
 import { cardHtml, cardItemArt, catArt, homeArt, loadArt, rockArt } from '../art.ts';
 import { iconBack, iconGear, iconHelp, iconHint, iconReset, iconUndo } from '../icons.ts';
@@ -31,7 +31,8 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   }
   const L: Level = compile(level);
   const next = nextLevelId(level.id);
-  const no = ALL_LEVELS.indexOf(level) + 1;
+  const no = levelNo(level.id);
+  const trialMode = isTrial(level.id);
   const fast = reduced();
 
   // ---- 状態 ----
@@ -65,12 +66,12 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     hints = saved.h;
   }
   const hand = (): Card[] => handOf(L, cur);
-  /** ループ・チェックのカード（手札の何枚目か）に選んだ数。ループは ×2・×3・∞、チェックは 1・2・3 */
+  /** ループ・チェック・回転のカード（手札の何枚目か）に選んだ数・向き。手札のうちでも並べたあとでも押すと変わる */
   const form = new Map<number, Card>();
   /** 並べたカードの、実際の形 */
   const shown = (i: number): Card => {
     const c = hand()[i]!;
-    return c === 'LP' || c === 'CK' ? (form.get(i) ?? placedForm(c)) : c;
+    return hasForms(c) ? (form.get(i) ?? placedForm(c)) : c;
   };
   /** 列の並び（カード） */
   const prog = (): Card[] => row.map(shown);
@@ -96,7 +97,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       <header class="header">
         <div class="header-row">
           <div class="header-left"><button class="icon-btn back-btn" type="button" aria-label="戻る">${iconBack()}</button></div>
-          <h1 class="title">ステージ ${no}</h1>
+          <h1 class="title">${trialMode ? `おためし ${no}` : `ステージ ${no}`}</h1>
           <div class="header-actions">
             <button class="icon-btn help-btn" type="button" aria-label="遊びかた">${iconHelp()}</button>
             <button class="icon-btn settings-btn" type="button" aria-label="設定">${iconGear()}</button>
@@ -252,15 +253,17 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       if (guarded.has(k)) cls.push('in-check');
       if (preview && k === preview.at) cls.push('ghost');
       if (act && act.k === k) cls.push(act.cls);
-      const tip = nextForm(c) ? '押すと数が変わる・ドラッグで動かす' : 'ドラッグで動かす・外す';
+      const tip = nextForm(c) ? '押すと数・向きが変わる・ドラッグで動かす' : 'ドラッグで動かす・外す';
       ph += `<button class="${cls.join(' ')}" type="button" data-k="${k}" aria-label="${CARD_NAME[c]}（${tip}）">${cardHtml(c)}</button>`;
     }
     progEl.innerHTML = ph;
     progEl.style.setProperty('--n', String(slots));
     let hh = '';
-    h.forEach((c, i) => {
+    h.forEach((_, i) => {
       const used = r.includes(i);
-      hh += `<button class="hcard card${used ? ' used' : ''}${fresh.has(i) ? ' new' : ''}" type="button" data-i="${i}" ${used ? 'disabled' : ''} aria-label="${CARD_NAME[c]}（ドラッグして上の列に置く）">${cardHtml(c)}</button>`;
+      const c = shown(i);
+      const tip = nextForm(c) ? '押すと数・向きが変わる・ドラッグして上の列に置く' : 'ドラッグして上の列に置く';
+      hh += `<button class="hcard card${used ? ' used' : ''}${fresh.has(i) ? ' new' : ''}" type="button" data-i="${i}" ${used ? 'disabled' : ''} aria-label="${CARD_NAME[c]}（${tip}）">${cardHtml(c)}</button>`;
     });
     handEl.innerHTML = hh;
     handEl.style.setProperty('--n', String(h.length));
@@ -374,9 +377,8 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     // 拾ったカードは手札の後ろに増える
     const h = hand();
     for (let k = oldHand; k < h.length; k++) fresh.add(k);
-    // 実行が終わったら、置いたカードは全部手札（棚）に戻す
+    // 実行が終わったら、置いたカードは全部手札（棚）に戻す（選んだ数・向きはそのまま）
     row = [];
-    form.clear();
     busy = false;
     drawDeck();
     drawStatus();
@@ -409,7 +411,6 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     // 置いたカードがあれば、まず全部手札に戻す
     if (row.length) {
       row = [];
-      form.clear();
       sfx.back();
       drawDeck();
       drawStatus();
@@ -472,7 +473,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   };
 
   // ---- 入力 ----
-  // カードはドラッグで置く・並べ替える・外す。置いたループ・チェックを押すと数が変わる。手札を押しても何も置かない。
+  // カードはドラッグで置く・並べ替える・外す。ループ・チェック・回転は押すと数・向きが変わる（手札でも列でも）。手札を押しても置きはしない。
   type Drag = { from: 'hand' | 'row'; i: number; k: number; x0: number; y0: number; id: number; el: HTMLElement; ghost: HTMLElement | null };
   let drag: Drag | null = null;
   /** 列の上で離したら、何枚目に入るか（列の外なら -1） */
@@ -514,7 +515,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       g.style.width = `${r.width}px`;
       g.style.height = `${r.height}px`;
       g.style.setProperty('--card', `${r.width}px`);
-      g.innerHTML = cardHtml(drag.from === 'row' ? shown(drag.i) : hand()[drag.i]!);
+      g.innerHTML = cardHtml(shown(drag.i));
       void face;
       document.body.appendChild(g);
       drag.ghost = g;
@@ -548,18 +549,16 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     if (!d.ghost) {
       preview = null;
       if (cancel) return;
-      // 指を動かさずに離した = タップ
-      if (d.from === 'row') {
-        const nx = nextForm(shown(d.i));
-        if (nx) {
-          form.set(d.i, nx);
-          sfx.step();
-          drawDeck();
-          drawStatus();
-        } else wiggle(d.el);
+      // 指を動かさずに離した = タップ。数・向きのあるカードは、手札でも列でも次の形に変わる
+      const nx = nextForm(shown(d.i));
+      if (nx) {
+        form.set(d.i, nx);
+        sfx.step();
+        drawDeck();
+        drawStatus();
       } else {
         wiggle(d.el);
-        toast('カードは上の列までドラッグして置きます');
+        if (d.from === 'hand') toast('カードは上の列までドラッグして置きます');
       }
       return;
     }
@@ -571,14 +570,9 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       const nr = [...base];
       nr.splice(at, 0, d.i);
       row = nr;
-      if (d.from === 'hand') {
-        const c = hand()[d.i]!;
-        if (c === 'LP' || c === 'CK') form.set(d.i, placedForm(c));
-      }
       sfx.step();
     } else if (d.from === 'row' && !cancel) {
       row = base;
-      form.delete(d.i);
       sfx.back();
     }
     drawDeck();
@@ -594,7 +588,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   const onClick = (ev: Event): void => {
     const el = ev.target as HTMLElement;
     if (el.closest('.back-btn')) return deps.go({ screen: 'home' });
-    if (el.closest('.help-btn')) return openHelpSheet();
+    if (el.closest(".help-btn")) return openHelpSheet(trialMode);
     if (el.closest('.settings-btn')) return openSettingsSheet();
     if (el.closest('.next-btn') && next) return deps.go({ screen: 'play', levelId: next });
     if (el.closest('.again-btn')) {

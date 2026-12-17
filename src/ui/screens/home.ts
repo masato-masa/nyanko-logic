@@ -1,6 +1,8 @@
 import { heroHtml, loadArt } from '../art.ts';
 import { iconGear } from '../icons.ts';
-import { openDevSheet, openSettingsSheet } from '../sheets.ts';
+import { TRIAL_LEVELS } from '../../levels.ts';
+import { openStageSheet } from '../shared/stage-list.ts';
+import { openDevSheet, openSettingsSheet, openTrialSheet } from '../sheets.ts';
 import type { Deps } from '../types.ts';
 
 export function renderHome(root: HTMLElement, deps: Deps): () => void {
@@ -18,6 +20,7 @@ export function renderHome(root: HTMLElement, deps: Deps): () => void {
           <div class="home-buttons">
             <button class="home-btn primary resume-btn" type="button">${total > 0 ? '続きから' : '始める'}</button>
             <button class="home-btn select-btn" type="button">ステージを選ぶ</button>
+            <button class="home-btn trial-btn" type="button">おためし（回転カード）</button>
           </div>
         </div>
         <button class="dev-pill" type="button">テスト用</button>
@@ -30,6 +33,15 @@ export function renderHome(root: HTMLElement, deps: Deps): () => void {
     const t = ev.target as HTMLElement;
     if (t.closest('.resume-btn')) deps.go({ screen: 'play', levelId: store.firstUncleared() });
     else if (t.closest('.select-btn')) deps.go({ screen: 'select' });
+    else if (t.closest('.trial-btn'))
+      // おためし: 先に新しいカードの説明、そのあと 3 面の一覧
+      openTrialSheet(() =>
+        openStageSheet({
+          title: 'おためし',
+          items: TRIAL_LEVELS.map((l, i) => ({ id: l.id, no: i + 1, open: true, cleared: store.isCleared(l.id) })),
+          onPick: (id) => deps.go({ screen: 'play', levelId: id }),
+        }),
+      );
     else if (t.closest('.settings-btn')) openSettingsSheet();
     else if (t.closest('.dev-pill')) openDevSheet(store, draw);
   };

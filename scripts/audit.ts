@@ -1,6 +1,7 @@
 // 全面の検算（2026-12-16: チェックは「次の N 枚」（チェック 1〜3）、∞ はどこにでも置けて、家に着くまで回る（100 周で止め役）に変えた）。
 // engine.ts / solver.ts を読まずに、仕様のルールだけから書いた別実装（実装 B）で幅優先に探す。
-// 確かめること: 最少の実行回数 = 体力、手札のどの 1 枚を抜いても解けない、盤の物はどれも要る、想定の解（plan）がちょうど体力の回数で着く、高さは 0〜3、ID が 1〜N の連番。
+// 確かめること: 最少の実行回数 = 体力、手札のどの 1 枚を抜いても解けない、盤の物はどれも要る、想定の解（plan）がちょうど体力の回数で着く、高さは 0〜1（2026-12-17 から）、ID が 1〜N の連番。
+// 引数にファイルを渡すとその面を調べる（おためしは ../src/trial.json。ID は t1〜tN。回転札 RT は置くとき 右・後ろ・左 の 3 通り）。
 // 実装 A（solver.ts）との違い: 並びを 1 枚ずつ足す木にせず、並びを全部作ってから頭から読む。ループは「前の並び全体をもう一度読む」再帰。
 import { readFileSync } from 'node:fs';
 
@@ -26,7 +27,7 @@ function perms(hand: C[]): C[][] {
     for (const [c, n] of count) {
       if (!n) continue;
       count.set(c, n - 1);
-      for (const f of c === 'LP' ? ['X2', 'X3', 'IN'] : c === 'CK' ? ['C1', 'C2', 'C3'] : [c]) {
+      for (const f of c === 'LP' ? ['X2', 'X3', 'IN'] : c === 'CK' ? ['C1', 'C2', 'C3'] : c === 'RT' ? ['TR', 'TB', 'TL'] : [c]) {
         cur.push(f);
         go(cur);
         cur.pop();
@@ -59,9 +60,9 @@ function runOnce(d: Def, s: S, p: C[]): S | 'home' | null {
   };
   /** カード 1 枚の動き（チェック・ループ以外）。家に着いたら arrived */
   const act = (x: C): void => {
-    if (x === 'R') dir = (dir + 1) % 4;
-    else if (x === 'L') dir = (dir + 3) % 4;
-    else if (x === 'U') dir = (dir + 2) % 4;
+    if (x === 'R' || x === 'TR') dir = (dir + 1) % 4;
+    else if (x === 'L' || x === 'TL') dir = (dir + 3) % 4;
+    else if (x === 'U' || x === 'TB') dir = (dir + 2) % 4;
     else {
       // 前進・ジャンプは前、右へ進むは右手、左へ進むは左手、後ろへ進むは背中の側（向きは変えない）
       const side = x === 'MR' ? 1 : x === 'ML' ? 3 : x === 'MB' ? 2 : 0;
@@ -151,7 +152,7 @@ function planOk(d: Def & { plan?: C[][] }): string | null {
     const hand = [...d.hand, ...s.got.map((k) => d.items[k]!.card)];
     const left = hand.slice();
     for (const x of d.plan[i]!) {
-      const base = x === 'X2' || x === 'X3' || x === 'IN' ? 'LP' : x === 'C1' || x === 'C2' || x === 'C3' ? 'CK' : x;
+      const base = x === 'X2' || x === 'X3' || x === 'IN' ? 'LP' : x === 'C1' || x === 'C2' || x === 'C3' ? 'CK' : x === 'TR' || x === 'TB' || x === 'TL' ? 'RT' : x;
       const j = left.indexOf(base);
       if (j < 0) return `plan ${i + 1} 回目の ${x} が手札に無い`;
       left.splice(j, 1);
@@ -168,9 +169,9 @@ let bad = 0;
 const t0 = Date.now();
 levels.forEach((d, i) => {
   const errs: string[] = [];
-  if (d.id !== String(i + 1)) errs.push('ID');
-  // 高さは 0〜3（ジャンプで 1 段ずつ上る。2026-12-16 から）
-  if (d.tiles.some((row) => /[^0-3#]/.test(row))) errs.push('高さ 4 以上の段差');
+  if (d.id !== String(i + 1) && d.id !== `t${i + 1}`) errs.push('ID');
+  // 高さは 0〜1（段差は 1 段まで。2026-12-17 から）
+  if (d.tiles.some((row) => /[^01#]/.test(row))) errs.push('高さ 2 以上の段差');
   const pe = planOk(d as Def & { plan?: C[][] });
   if (pe) errs.push(pe);
   const m = minRuns(d);

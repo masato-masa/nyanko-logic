@@ -2,13 +2,16 @@
 //   node --experimental-strip-types scripts/build2.ts <秒/面> [面...]      → build2/pool-<面>.json に候補を書く
 //   node --experimental-strip-types scripts/build2.ts --all <秒/面> [並列]  → 50 面を並列で（子プロセス）
 //   node --experimental-strip-types scripts/build2.ts --pick                → 候補から 1 面ずつ選んで src/levels.json に書く
+//   node --experimental-strip-types scripts/build2.ts --pick 30 35          → その面だけ選び直す（ほかの面は今の src/levels.json のまま）
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mulberry32, hash2 } from '../src/rng.ts';
-import { type Cand, makeCandidate } from './gen2.ts';
+import { type Cand, TEMPLATES, makeCandidate } from './gen2.ts';
 import { STAGES, specOf } from './plan2.ts';
 
 const DIR = 'build2';
+/** 盤のいちばん高い段（段差は 1 段まで。2026-12-17） */
+const MAX_HEIGHT = 1;
 const args = process.argv.slice(2);
 if (!existsSync(DIR)) mkdirSync(DIR);
 
@@ -31,7 +34,7 @@ if (args[0] === '--all') {
   };
   next();
 } else if (args[0] === '--pick') {
-  pick();
+  pick(args.slice(1).map(Number));
 } else {
   const secs = Number(args[0]);
   for (const n of args.slice(1).map(Number)) build(n, secs);
@@ -65,12 +68,24 @@ function build(n: number, secs: number): void {
   console.log(`面 ${n}: 体力 ${spec.hp} 候補 ${pool.length}（今回 ${tries} 回試した）`);
 }
 
-function pick(): void {
+function heightOf(c: Cand): number {
+  return Math.max(0, ...c.def.tiles.join('').split('').filter((x) => x >= '0' && x <= '9').map(Number));
+}
+
+function pick(only: number[]): void {
+  const old: { id: string }[] = only.length ? JSON.parse(readFileSync('src/levels.json', 'utf8')) : [];
   const out: unknown[] = [];
   const missing: number[] = [];
   for (let n = 1; n <= STAGES; n++) {
+    if (only.length && !only.includes(n)) {
+      out.push(old[n - 1]);
+      continue;
+    }
     const file = `${DIR}/pool-${n}.json`;
-    const pool: Cand[] = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+    let pool: Cand[] = (existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Cand[]) : []).filter((c) => heightOf(c) <= MAX_HEIGHT);
+    // 段差のひな形がある面は、ジャンプを使う候補があればそちらから選ぶ（段差の面なのに跳ばない面にしない）
+    const jumps = (c: Cand): boolean => c.def.hand.includes('J') || (c.def.items ?? []).some((it) => it.card === 'J');
+    if (specOf(n).runs.flat().some((id) => TEMPLATES[id]?.heights) && pool.some(jumps)) pool = pool.filter(jumps);
     if (!pool.length) {
       missing.push(n);
       continue;

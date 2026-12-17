@@ -24,7 +24,8 @@ function openSheet(body: string, wire?: (root: HTMLElement, close: () => void) =
   wire?.(overlay, close);
 }
 
-export function openHelpSheet(): void {
+/** trial = おためしの面（向きを変えるカードは回転 1 種類） */
+export function openHelpSheet(trial = false): void {
   const row = (c: Card, how: string): string => `<li class="help-row"><span class="help-pic">${cardHtml(c)}</span><span><b>${CARD_NAME[c].replace(/×\d/, '').replace(/ 次の?\d枚$/, '').replace('もし岩なら', 'もし岩なら（if）')}</b>　${how}</span></li>`;
   openSheet(
     `<h2 class="sheet-title">遊び方</h2>
@@ -37,19 +38,47 @@ export function openHelpSheet(): void {
      </ul>
      <ul class="help-cards">
        ${row('F', '向いている方へ 1 マス進む。段差は下りられるが上れない。岩・盤の外・上りの段差には進めず、その場に留まる。')}
-       ${row('MR', '向きは変えずに、右手の方へ 1 マス進む。')}
+       ${
+         trial
+           ? row('RT', 'その場で向きを変える。カードを押すと 右 → 後ろ → 左 と向きが変わる。')
+           : `${row('MR', '向きは変えずに、右手の方へ 1 マス進む。')}
        ${row('ML', '向きは変えずに、左手の方へ 1 マス進む。')}
        ${row('MB', '向きは変えずに、背中の方へ 1 マス進む。')}
        ${row('R', 'その場で右を向く。')}
        ${row('L', 'その場で左を向く。')}
-       ${row('U', 'その場で後ろを向く。')}
+       ${row('U', 'その場で後ろを向く。')}`
+       }
        ${row('J', '目の前が 1 段だけ高いときだけ、その段に登る。それ以外のときは動かない。')}
-       ${row('LP', 'それより前に並べたカード全部を、選んだ回数くり返す。置いたカードを押すと ×2 → ×3 → ∞ と回数が変わる。∞ はお家に着くまでずっと繰り返す（着かないときは「止める」で止める）。')}
-       ${row('CK', '目の前が障害物（岩・上れない段差・盤の端）のときだけ、後ろのカードを決めた枚数ぶん実行する。そうでなければその枚数ぶん飛ばす。置いたカードを押すと 1 → 2 → 3 枚と変わり、対象のカードは赤く光る。')}
+       ${row('LP', 'それより前に並べたカード全部を、選んだ回数くり返す。カードを押すと（手札でも、置いた後でも）×2 → ×3 → ∞ と回数が変わる。∞ はお家に着くまでずっと繰り返す（着かないときは「止める」で止める）。')}
+       ${row('CK', '目の前が障害物（岩・上れない段差・盤の端）のときだけ、後ろのカードを決めた枚数ぶん実行する。そうでなければその枚数ぶん飛ばす。カードを押すと（手札でも、置いた後でも）1 → 2 → 3 枚と変わり、対象のカードは赤く光る。')}
      </ul>
-     <p class="help-extra">盤の上のカードは、通ると拾えて次の実行から使えます（猫は止まった場所から次の実行を始めます）。色の枠が付いた同じ色のカードは 2 択で、どちらか 1 つしか取れません（取ると、もう片方は消えます）。緑の濃いマスほど高い段差です。下りられますが、上るにはジャンプで 1 段ずつ上ります。</p>
+     <p class="help-extra">盤の上のカードは、通ると拾えて次の実行から使えます（猫は止まった場所から次の実行を始めます）。色の枠が付いた同じ色のカードは 2 択で、どちらか 1 つしか取れません（取ると、もう片方は消えます）。緑の濃いマスは 1 段高い段差です。下りられますが、上るにはジャンプします。</p>
      </div>
      <button class="sheet-btn sheet-close" type="button">閉じる</button>`,
+  );
+}
+
+/** おためしの説明。読んだら next（3 面の一覧）を開く */
+export function openTrialSheet(next: () => void): void {
+  openSheet(
+    `<h2 class="sheet-title">おためし（回転カード）</h2>
+     <div class="help-list help-body">
+     <ul class="help-steps">
+       <li>向きを変えるカードを「回転」1 種類にした、ためしの 3 面です。本編の 50 面とは別です。</li>
+       <li>進むカードは前に進むだけ。横・後ろへ進むカードはありません。</li>
+     </ul>
+     <ul class="help-cards">
+       <li class="help-row"><span class="help-pic">${cardHtml('RT')}</span><span><b>回転</b>　その場で向きを変える。カードを押すと 右 → 後ろ → 左 と向きが変わる（手札でも、置いた後でも）。</span></li>
+     </ul>
+     </div>
+     <button class="sheet-btn trial-go" type="button">3 面を選ぶ</button>
+     <button class="sheet-btn quiet sheet-close" type="button">閉じる</button>`,
+    (root, close) => {
+      root.querySelector('.trial-go')!.addEventListener('click', () => {
+        close();
+        next();
+      });
+    },
   );
 }
 

@@ -17,7 +17,10 @@
 //           そうでなければ後ろの N 枚を飛ばす。数えるのは並びの上の枚数（ループのカードも 1 枚。飛ばしたループは繰り返さない）。
 //           ループで頭から繰り返すときは、そのループの手前までで数え終わる。繰り返すたびに評価し直す。
 // 2026-12-16 から: 置くのはドラッグだけ。並べたループ・チェックを押すと数が変わる。
-export type Card = 'F' | 'MR' | 'ML' | 'MB' | 'R' | 'L' | 'U' | 'J' | 'LP' | 'CK' | 'X2' | 'X3' | 'IN' | 'C1' | 'C2' | 'C3';
+// 2026-12-17 から: 手札のうちでも押せば数・向きが変わる（選んだ形のまま置ける）。
+// おためし（2026-12-17）: RT 回転。押すたびに TR 右を向く → TB 後ろを向く → TL 左を向く と変わる。
+//   おためしの面（src/trial.json）だけで使う。本編の 50 面とカードの組み合わせは変えない。
+export type Card = 'F' | 'MR' | 'ML' | 'MB' | 'R' | 'L' | 'U' | 'J' | 'LP' | 'CK' | 'X2' | 'X3' | 'IN' | 'C1' | 'C2' | 'C3' | 'RT' | 'TR' | 'TB' | 'TL';
 export const CARDS: Card[] = ['F', 'MR', 'ML', 'MB', 'R', 'L', 'U', 'J', 'LP', 'CK'];
 export const CARD_NAME: Record<Card, string> = {
   F: '前進',
@@ -36,11 +39,15 @@ export const CARD_NAME: Record<Card, string> = {
   C1: 'チェック 次の1枚',
   C2: 'チェック 次の2枚',
   C3: 'チェック 次の3枚',
+  RT: '回転',
+  TR: '回転 右を向く',
+  TB: '回転 後ろを向く',
+  TL: '回転 左を向く',
 };
 /** 向きを変えるカードの回る量（右回りに 90° 単位）。向きを変えないカードは 0 */
-export const TURN: Record<Card, number> = { F: 0, MR: 0, ML: 0, MB: 0, R: 1, L: 3, U: 2, J: 0, LP: 0, CK: 0, X2: 0, X3: 0, IN: 0, C1: 0, C2: 0, C3: 0 };
+export const TURN: Record<Card, number> = { F: 0, MR: 0, ML: 0, MB: 0, R: 1, L: 3, U: 2, J: 0, LP: 0, CK: 0, X2: 0, X3: 0, IN: 0, C1: 0, C2: 0, C3: 0, RT: 0, TR: 1, TB: 2, TL: 3 };
 /** 進むカードの進む向き（今の向きから右回りに 90° 単位）。進まないカードは -1 */
-export const STEP: Record<Card, number> = { F: 0, MR: 1, ML: 3, MB: 2, R: -1, L: -1, U: -1, J: 0, LP: -1, CK: -1, X2: -1, X3: -1, IN: -1, C1: -1, C2: -1, C3: -1 };
+export const STEP: Record<Card, number> = { F: 0, MR: 1, ML: 3, MB: 2, R: -1, L: -1, U: -1, J: 0, LP: -1, CK: -1, X2: -1, X3: -1, IN: -1, C1: -1, C2: -1, C3: -1, RT: -1, TR: -1, TB: -1, TL: -1 };
 export const isTurn = (c: Card): boolean => TURN[c] !== 0;
 /** 並びの中のチェック（数を選んだあとの形） */
 export const isCheck = (c: Card): boolean => c === 'C1' || c === 'C2' || c === 'C3';
@@ -53,13 +60,20 @@ export const loopTimes = (c: Card): number => (c === 'X3' ? 3 : 2);
 export const LOOP_CHOICES: Card[] = ['X2', 'X3', 'IN'];
 /** チェックのカードが選べる数（並びの中での形）。押すたびにこの順で変わる */
 export const CHECK_CHOICES: Card[] = ['C1', 'C2', 'C3'];
+/** 回転のカードが選べる向き（おためし）。押すたびにこの順で変わる */
+export const ROTATE_CHOICES: Card[] = ['TR', 'TB', 'TL'];
+export const isRotate = (c: Card): boolean => c === 'TR' || c === 'TB' || c === 'TL';
 /** 並びの中の形 → 手札のカード */
-export const handCard = (c: Card): Card => (isLoop(c) ? 'LP' : isCheck(c) ? 'CK' : c);
+export const handCard = (c: Card): Card => (isLoop(c) ? 'LP' : isCheck(c) ? 'CK' : isRotate(c) ? 'RT' : c);
 /** 手札のカード → 並べたときの最初の形 */
-export const placedForm = (c: Card): Card => (c === 'LP' ? 'X2' : c === 'CK' ? 'C1' : c);
-/** 並べたカードを押したときの次の形（数の無いカードは null） */
+export const placedForm = (c: Card): Card => (c === 'LP' ? 'X2' : c === 'CK' ? 'C1' : c === 'RT' ? 'TR' : c);
+/** 手札のカードが、数・向きを選べるカードか */
+export const hasForms = (c: Card): boolean => placedForm(c) !== c;
+/** 手札のカードが選べる形の一覧（数・向きの無いカードはそのカードだけ） */
+export const formsOf = (c: Card): Card[] => (c === 'LP' ? LOOP_CHOICES : c === 'CK' ? CHECK_CHOICES : c === 'RT' ? ROTATE_CHOICES : [c]);
+/** カードを押したときの次の形（数・向きの無いカードは null） */
 export function nextForm(c: Card): Card | null {
-  const list = isLoop(c) ? LOOP_CHOICES : isCheck(c) ? CHECK_CHOICES : null;
+  const list = isLoop(c) ? LOOP_CHOICES : isCheck(c) ? CHECK_CHOICES : isRotate(c) ? ROTATE_CHOICES : null;
   if (!list) return null;
   return list[(list.indexOf(c) + 1) % list.length]!;
 }

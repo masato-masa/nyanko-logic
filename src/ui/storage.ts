@@ -1,4 +1,4 @@
-import { ALL_LEVELS } from '../levels.ts';
+import { ALL_LEVELS, isTrial } from '../levels.ts';
 
 // 他のゲームと被らない接頭辞（nyanlogi:）。クリアは面の番号（1〜100）に付く。
 // 途中のようす = これまでの実行の並び（"F.R.X2|F.F" のような文字列）と使ったヒントの数。面を作り直したら v を上げて捨てる（v2: 2026-12-08 手札を増やして作り直し / v3: 同日 カードを足して作り直し / v4: 同日 段差を 1 段に統一して作り直し / v5: 2026-12-09 無限ループ・if・迷路で作り直し / v6: 同日 ループ 1 種類（∞ を回数の 1 つに）・チェックに変えて作り直し / v8: 2026-12-16 ドラッグ配置・チェックの枚数・50 面で作り直し）。
@@ -61,6 +61,7 @@ export class Progress {
     return this.data[id]?.moves ?? 0;
   }
   isUnlocked(id: string): boolean {
+    if (isTrial(id)) return true; // おためしの面はいつでも遊べる
     const i = ALL_LEVELS.findIndex((l) => l.id === id);
     if (i < 0) return false;
     return i === 0 || this.isCleared(ALL_LEVELS[i - 1]!.id);

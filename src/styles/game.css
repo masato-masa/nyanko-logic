@@ -135,7 +135,7 @@
 .k-CK, .k-C1, .k-C2, .k-C3 { border-color: #d9667e; color: #b13c58; box-shadow: 0 2px 0 #c24f6b; }
 .k-LP, .k-X2, .k-X3, .k-IN { border-color: #3fa98a; color: #217a60; box-shadow: 0 2px 0 #2f8f73; }
 /* 向きを変えるカードは青、進むカードは紫（前進・右へ・左へ・後ろへ） */
-.k-R, .k-L, .k-U { border-color: #5b9bd5; color: #2f6aa3; box-shadow: 0 2px 0 #4682bb; }
+.k-R, .k-L, .k-U, .k-RT, .k-TR, .k-TB, .k-TL { border-color: #5b9bd5; color: #2f6aa3; box-shadow: 0 2px 0 #4682bb; }
 .hcard.used .card-face {
   opacity: 0.25;
   box-shadow: none;

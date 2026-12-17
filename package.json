@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite --port 5461 --strictPort",
     "build": "tsc --noEmit && vite build",
-    "test": "node --experimental-strip-types scripts/rules-test.ts && node --experimental-strip-types scripts/audit.ts",
+    "test": "node --experimental-strip-types scripts/rules-test.ts && node --experimental-strip-types scripts/audit.ts && node --experimental-strip-types scripts/audit.ts ../src/trial.json",
     "levels": "node --experimental-strip-types scripts/build2.ts --all 150 4 && node --experimental-strip-types scripts/build2.ts --pick",
     "icons": "node scripts/build-icons.mjs",
     "deploy": "node scripts/deploy-pages.mjs",
