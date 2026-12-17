@@ -67,8 +67,11 @@ textarea {
   /* ホーム画面に追加したアプリは、時計の帯やノッチの下まで画面が広がる
      （index.html の viewport-fit=cover と black-translucent）。
      その分だけ内側に下げないと、戻る・設定のボタンが時計に重なる。 */
-  padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
-    calc(20px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  /* 上と左右の余白は --chrome-top / --chrome-side。ホーム右上の ? と設定（.home-top）も
+     同じ値から位置を決めるので、ゲームが余白を変えるときはこの 2 つを :root で変える。 */
+  padding: calc(var(--chrome-top, 16px) + env(safe-area-inset-top))
+    calc(var(--chrome-side, 16px) + env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom))
+    calc(var(--chrome-side, 16px) + env(safe-area-inset-left));
 }
 
 /* 盤面とツール行を、ヘッダーの下に残った高さの中央に置く。
@@ -274,13 +277,23 @@ textarea {
   gap: 0;
 }
 
-/* ホーム右上。設定だけを置く（遊びかたはプレイ画面の ? に集約する）。 */
+/* ホーム右上。遊びかた（?）と設定を、プレイ画面のヘッダー（.header-actions）と同じ並び・
+   同じ位置に置く（? が左、設定が右）。タイトルから始めても 2 つのボタンが 1px も動かないように、
+   上と右は .app の余白と同じ値、間隔は .header-actions と同じ 8px。広い画面ではヘッダーが
+   最大 560px で中央に寄るので、右の位置もその分だけ内側へ寄せる。 */
 .home-top {
   position: absolute;
-  top: calc(16px + env(safe-area-inset-top));
-  right: calc(16px + env(safe-area-inset-right));
+  top: calc(var(--chrome-top, 16px) + env(safe-area-inset-top));
+  right: calc(
+    var(--chrome-side, 16px) + env(safe-area-inset-right) +
+      max(
+        0px,
+        (100% - 2 * var(--chrome-side, 16px) - env(safe-area-inset-left) - env(safe-area-inset-right) - 560px) / 2
+      )
+  );
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
 }
 
 .home {

@@ -1,8 +1,8 @@
 import { heroHtml, loadArt } from '../art.ts';
-import { iconGear } from '../icons.ts';
+import { iconGear, iconHelp } from '../icons.ts';
 import { TRIAL_LEVELS } from '../../levels.ts';
 import { openStageSheet } from '../shared/stage-list.ts';
-import { openDevSheet, openSettingsSheet, openTrialSheet } from '../sheets.ts';
+import { openDevSheet, openHelpSheet, openSettingsSheet, openTrialSheet } from '../sheets.ts';
 import type { Deps } from '../types.ts';
 
 export function renderHome(root: HTMLElement, deps: Deps): () => void {
@@ -12,6 +12,7 @@ export function renderHome(root: HTMLElement, deps: Deps): () => void {
     root.innerHTML = `
       <div class="app app-home home-screen">
         <div class="home-top">
+          <button class="icon-btn help-btn" type="button" aria-label="遊びかた">${iconHelp()}</button>
           <button class="icon-btn settings-btn" type="button" aria-label="設定">${iconGear()}</button>
         </div>
         <div class="home">
@@ -42,6 +43,7 @@ export function renderHome(root: HTMLElement, deps: Deps): () => void {
           onPick: (id) => deps.go({ screen: 'play', levelId: id }),
         }),
       );
+    else if (t.closest('.help-btn')) openHelpSheet();
     else if (t.closest('.settings-btn')) openSettingsSheet();
     else if (t.closest('.dev-pill')) openDevSheet(store, draw);
   };

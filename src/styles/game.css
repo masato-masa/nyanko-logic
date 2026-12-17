@@ -1,4 +1,12 @@
 /* プレイ画面。ヘッダー・丸ボタン・ツール行・シートは shared/chrome.css が持つ。 */
+/* プレイ画面の上と左右の余白。ホーム右上の ? と設定（shared の .home-top）も同じ値で置くので、
+   タイトルから始めてもボタンが動かない。変えるときはここだけ変える。 */
+.game-screen,
+.home-top {
+  --chrome-top: 6px;
+  --chrome-side: 8px;
+}
+
 .game-screen {
   position: relative;
   gap: 4px;
@@ -10,8 +18,8 @@
   user-select: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
-  padding: calc(6px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom))
-    calc(8px + env(safe-area-inset-left));
+  padding: calc(var(--chrome-top) + env(safe-area-inset-top)) calc(var(--chrome-side) + env(safe-area-inset-right))
+    calc(10px + env(safe-area-inset-bottom)) calc(var(--chrome-side) + env(safe-area-inset-left));
 }
 .board-wrap {
   flex: 1 1 0;
