@@ -88,12 +88,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       if (want !== c) form.set(i, c);
     }
   };
-  if (hist.length) restoreRow(hist.at(-1)!.prog);
-  /** 実行のあとに並べ替えた跡（戻すで 1 手ずつ戻る）。実行・戻す・最初から・ヒントで空にする */
-  let edits: { row: number[]; form: [number, Card][] }[] = [];
-  const saveEdit = (): void => {
-    edits.push({ row: [...row], form: [...form] });
-  };
+  // 実行のあとは、置いたカードを全部手札（棚）に戻した状態から始める
 
   // ---- DOM ----
   root.innerHTML = `
@@ -274,7 +269,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     const belly = q<HTMLElement>('.belly');
     const n = cur.hunger;
     belly.innerHTML = n > 0 ? Array.from({ length: Math.min(n, 9) }, () => '<span class="belly-dot"></span>').join('') + `<span class="stat-num">${n}</span>` : '<span class="stat-num empty">0</span>';
-    q<HTMLButtonElement>('.undo-btn').disabled = busy || (edits.length === 0 && hist.length === 0);
+    q<HTMLButtonElement>('.undo-btn').disabled = busy || (row.length === 0 && hist.length === 0);
     q<HTMLButtonElement>('.retry-btn').disabled = busy || (hist.length === 0 && row.length === 0);
     goBtn.textContent = busy ? '止める' : '実行';
     goBtn.classList.toggle('stop', busy);
@@ -375,12 +370,13 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     running = null;
     const oldHand = handOf(L, before).length;
     hist.push({ s: before, prog: p });
-    edits = [];
     cur = after;
     // 拾ったカードは手札の後ろに増える
     const h = hand();
     for (let k = oldHand; k < h.length; k++) fresh.add(k);
-    restoreRow(p);
+    // 実行が終わったら、置いたカードは全部手札（棚）に戻す
+    row = [];
+    form.clear();
     busy = false;
     drawDeck();
     drawStatus();
@@ -410,22 +406,22 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   };
   const undo = (): void => {
     if (busy) return;
-    // 並べ替えた跡があれば、まずそれを 1 手戻す
-    const e = edits.pop();
-    if (e) {
-      row = e.row;
+    // 置いたカードがあれば、まず全部手札に戻す
+    if (row.length) {
+      row = [];
       form.clear();
-      for (const [i, c] of e.form) form.set(i, c);
       sfx.back();
       drawDeck();
       drawStatus();
       return;
     }
+    // 全部手札にあれば、1 つ前の実行の前に戻る
     if (!hist.length) return;
     const last = hist.pop()!;
     cur = last.s;
     fresh = new Set();
-    restoreRow(last.prog);
+    row = [];
+    form.clear();
     sfx.back();
     persist();
     refresh();
@@ -435,7 +431,6 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     cur = initialState(L);
     hist = [];
     row = [];
-    edits = [];
     fresh = new Set();
     svg.classList.remove('solved');
     deps.store.dropSave(level.id);
@@ -465,7 +460,6 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     if (!p) return;
     hints++;
     fresh = new Set();
-    edits = [];
     restoreRow(p);
     persist();
     sfx.hint();
@@ -558,7 +552,6 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       if (d.from === 'row') {
         const nx = nextForm(shown(d.i));
         if (nx) {
-          saveEdit();
           form.set(d.i, nx);
           sfx.step();
           drawDeck();
@@ -577,7 +570,6 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     if (at >= 0) {
       const nr = [...base];
       nr.splice(at, 0, d.i);
-      if (nr.join() !== row.join()) saveEdit();
       row = nr;
       if (d.from === 'hand') {
         const c = hand()[d.i]!;
@@ -585,7 +577,6 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       }
       sfx.step();
     } else if (d.from === 'row' && !cancel) {
-      saveEdit();
       row = base;
       form.delete(d.i);
       sfx.back();
