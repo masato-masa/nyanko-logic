@@ -294,20 +294,19 @@
 }
 @keyframes toast-out { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
 
-/* チェックが守るカード: チェックと同じ赤で、やわらかく光らせる */
-.slot.in-check .card-face {
-  background: #ffe9ee;
-  box-shadow: 0 2px 0 #c24f6b, 0 0 0 3px rgb(217 102 126 / 0.38), 0 0 14px rgb(217 102 126 / 0.6);
-}
-.slot.in-check::before {
+/* チェックが守るマス: 縁だけ赤く光らせる（空欄のマスも、カードを置いた後も） */
+.slot.in-check::after {
   content: '';
   position: absolute;
-  left: -5px;
-  right: -5px;
-  bottom: -5px;
-  height: 4px;
-  border-radius: 2px;
-  background: rgb(217 102 126 / 0.6);
+  inset: -3px;
+  z-index: 2;
+  border-radius: 13px;
+  border: 2.5px solid #e0708a;
+  box-shadow: 0 0 9px rgb(217 102 126 / 0.7), inset 0 0 5px rgb(217 102 126 / 0.4);
+  pointer-events: none;
+}
+.slot.empty.in-check {
+  border-color: transparent;
 }
 /* ドラッグ */
 .slot,

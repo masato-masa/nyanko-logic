@@ -1,4 +1,4 @@
-import { type Card, type Level, type State, type Step, CARD_NAME, checkRange, compile, handCard, handOf, initialState, isCheck, isClear, isInf, itemLeft, nextForm, placedForm, run, runEx } from '../../engine.ts';
+import { type Card, type Level, type State, type Step, CARD_NAME, checkCount, compile, handCard, handOf, initialState, isCheck, isClear, isInf, itemLeft, nextForm, placedForm, run, runEx } from '../../engine.ts';
 import { ALL_LEVELS, getLevel, nextLevelId } from '../../levels.ts';
 import { type Node, nextProgram, solve } from '../../solver.ts';
 import { cardHtml, cardItemArt, catArt, homeArt, loadArt, rockArt } from '../art.ts';
@@ -89,6 +89,11 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     }
   };
   if (hist.length) restoreRow(hist.at(-1)!.prog);
+  /** 実行のあとに並べ替えた跡（戻すで 1 手ずつ戻る）。実行・戻す・最初から・ヒントで空にする */
+  let edits: { row: number[]; form: [number, Card][] }[] = [];
+  const saveEdit = (): void => {
+    edits.push({ row: [...row], form: [...form] });
+  };
 
   // ---- DOM ----
   root.innerHTML = `
@@ -112,7 +117,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
         <div class="hand" role="list" aria-label="手札"></div>
       </section>
       <footer class="footer tools">
-        <button class="tool undo-btn" type="button" aria-label="一つ前の実行に戻す">${iconUndo()}</button>
+        <button class="tool undo-btn" type="button" aria-label="一つ前に戻す">${iconUndo()}</button>
         <button class="tool retry-btn" type="button" aria-label="最初から">${iconReset()}</button>
         <button class="go-btn" type="button">実行</button>
         <button class="tool hint-btn" type="button" aria-label="ヒント">${iconHint()}</button>
@@ -234,16 +239,17 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     const slots = h.length;
     const r = preview ? preview.row : row;
     const p = r.map(shown);
-    // チェックが守る範囲（赤く光らせる）
+    // チェックが守る範囲（縁を赤く光らせる）。まだカードの無い空欄のマスも含める
     const guarded = new Set<number>();
-    p.forEach((_, k) => {
-      for (const j of checkRange(p, k)) guarded.add(j);
+    p.forEach((c, k) => {
+      if (!isCheck(c)) return;
+      for (let j = k + 1; j <= k + checkCount(c) && j < slots; j++) guarded.add(j);
     });
     let ph = '';
     for (let k = 0; k < slots; k++) {
       const i = r[k];
       if (i === undefined) {
-        ph += `<span class="slot empty" role="listitem"></span>`;
+        ph += `<span class="slot empty${guarded.has(k) ? ' in-check' : ''}" role="listitem"></span>`;
         continue;
       }
       const c = shown(i);
@@ -268,8 +274,8 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     const belly = q<HTMLElement>('.belly');
     const n = cur.hunger;
     belly.innerHTML = n > 0 ? Array.from({ length: Math.min(n, 9) }, () => '<span class="belly-dot"></span>').join('') + `<span class="stat-num">${n}</span>` : '<span class="stat-num empty">0</span>';
-    q<HTMLButtonElement>('.undo-btn').disabled = busy || hist.length === 0;
-    q<HTMLButtonElement>('.retry-btn').disabled = busy || hist.length === 0;
+    q<HTMLButtonElement>('.undo-btn').disabled = busy || (edits.length === 0 && hist.length === 0);
+    q<HTMLButtonElement>('.retry-btn').disabled = busy || (hist.length === 0 && row.length === 0);
     goBtn.textContent = busy ? '止める' : '実行';
     goBtn.classList.toggle('stop', busy);
     goBtn.disabled = busy ? false : row.length === 0 || cur.hunger <= 0 || isClear(L, cur);
@@ -369,6 +375,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     running = null;
     const oldHand = handOf(L, before).length;
     hist.push({ s: before, prog: p });
+    edits = [];
     cur = after;
     // 拾ったカードは手札の後ろに増える
     const h = hand();
@@ -402,7 +409,19 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     later(() => el.remove(), 2300);
   };
   const undo = (): void => {
-    if (busy || !hist.length) return;
+    if (busy) return;
+    // 並べ替えた跡があれば、まずそれを 1 手戻す
+    const e = edits.pop();
+    if (e) {
+      row = e.row;
+      form.clear();
+      for (const [i, c] of e.form) form.set(i, c);
+      sfx.back();
+      drawDeck();
+      drawStatus();
+      return;
+    }
+    if (!hist.length) return;
     const last = hist.pop()!;
     cur = last.s;
     fresh = new Set();
@@ -416,6 +435,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     cur = initialState(L);
     hist = [];
     row = [];
+    edits = [];
     fresh = new Set();
     svg.classList.remove('solved');
     deps.store.dropSave(level.id);
@@ -445,6 +465,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     if (!p) return;
     hints++;
     fresh = new Set();
+    edits = [];
     restoreRow(p);
     persist();
     sfx.hint();
@@ -537,6 +558,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       if (d.from === 'row') {
         const nx = nextForm(shown(d.i));
         if (nx) {
+          saveEdit();
           form.set(d.i, nx);
           sfx.step();
           drawDeck();
@@ -555,6 +577,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     if (at >= 0) {
       const nr = [...base];
       nr.splice(at, 0, d.i);
+      if (nr.join() !== row.join()) saveEdit();
       row = nr;
       if (d.from === 'hand') {
         const c = hand()[d.i]!;
@@ -562,6 +585,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       }
       sfx.step();
     } else if (d.from === 'row' && !cancel) {
+      saveEdit();
       row = base;
       form.delete(d.i);
       sfx.back();
